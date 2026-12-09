@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
   <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
-  <link rel="stylesheet" href="./styles.css?v=1.8.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.9.0" />
 </head>
 <body>
   <div class="container">
@@ -16,9 +16,9 @@
           <div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
-              <span class="tag" style="color:var(--primary);font-weight:600;">v1.8</span>
+              <span class="tag" style="color:var(--primary);font-weight:600;">v1.9</span>
             </div>
-            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · Fibonacci, Kerzenmuster, Pivots, ATR/CRV &amp; Stresstest</p>
+            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · VWAP, Zeichen-Linien, EU-Score, Rebalancing &amp; Journal</p>
           </div>
         </div>
 
@@ -218,6 +218,7 @@
             <option value="graham_asc">Graham Value (KGV×KBV) ↑</option>
             <option value="pe_asc">KGV günstigste ↑</option>
             <option value="div_desc">Dividendenrendite ↓</option>
+            <option value="score_desc">EU-Score (0–100) ↓</option>
             <option value="mcap_asc">Marktkap. ↑ (Small Caps)</option>
           </select>
         </div>
@@ -233,6 +234,7 @@
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             <button data-stier="all" class="pill stier-btn active">Alle Größen</button>
+            <button data-stier="top_score" class="pill stier-btn">Top-Score (≥ 75)</button>
             <button data-stier="graham" class="pill stier-btn">Graham Value (≤ 22,5)</button>
             <button data-stier="under_book" class="pill stier-btn">Under Book (KBV &lt; 1,2)</button>
             <button data-stier="high_div" class="pill stier-btn">Div ≥ 5%</button>
@@ -383,6 +385,17 @@
             <div id="portfolioStressBox" class="tabular" style="font-size:12px;"></div>
           </div>
 
+          <div class="metric-box" style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+              <strong>⚖ Rebalancing-Planer</strong>
+              <div class="stress-controls">
+                <button type="button" data-rebal="equal" class="pill rebal-mode-btn active" style="padding:2px 7px;">Gleichgewichten (1/N)</button>
+                <button type="button" data-rebal="cap25" class="pill rebal-mode-btn" style="padding:2px 7px;">Max. 25% Cap</button>
+              </div>
+            </div>
+            <div id="portfolioRebalanceBox" class="tabular"></div>
+          </div>
+
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
               <span>EU-Dividenden-Quartalskalender (Est. HV-Saison)</span>
@@ -414,6 +427,14 @@
               </thead>
               <tbody id="portfolioBody"></tbody>
             </table>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
+              <strong>🧾 Order- &amp; Trade-Journal (<span id="tradeLogCount">0</span>)</strong>
+              <button id="btnClearTradeLog" type="button" class="btn" style="padding:2px 7px;font-size:11px;">Leeren</button>
+            </div>
+            <div id="tradeLogContainer" style="display:flex;flex-direction:column;gap:4px;max-height:170px;overflow-y:auto;"></div>
           </div>
         </div>
 
@@ -475,8 +496,8 @@
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 v1.8 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
-      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Fibonacci, Kerzenmuster, Pivots, ATR-14, MACD, EMA-50 &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
+      <span>EuroBörse 27 v1.9 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
+      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, VWAP, Zeichen-Linien, Fibonacci, Pivots, MACD &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
     </footer>
   </div>
 
@@ -486,7 +507,10 @@
       <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
         <div>
           <div id="modalStockBadge" class="muted" style="font-size:12px;"></div>
-          <h3 id="modalStockTitle" style="margin:2px 0 0;font-size:17px;"></h3>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px;">
+            <h3 id="modalStockTitle" style="margin:0;font-size:17px;"></h3>
+            <span id="modalScoreBadge" class="score-badge tabular"></span>
+          </div>
         </div>
         <button id="btnCloseModal" type="button" class="btn">✕</button>
       </div>
@@ -516,7 +540,10 @@
           <button id="btnModalBb" type="button" class="pill bb-pill active" style="padding:3px 6px;">BB(20)</button>
           <button id="btnModalPivots" type="button" class="pill pivots-pill active" style="padding:3px 6px;">Pivots</button>
           <button id="btnModalFib" type="button" class="pill fib-pill" style="padding:3px 6px;">Fib</button>
+          <button id="btnModalVwap" type="button" class="pill vwap-pill" style="padding:3px 6px;">VWAP</button>
           <button id="btnModalMacd" type="button" class="pill macd-pill active" style="padding:3px 6px;">MACD</button>
+          <button id="btnModalDrawLevel" type="button" class="pill draw-pill" style="padding:3px 6px;" title="Klick in Chart setzt eigene Preislinie">✏️ Linie</button>
+          <button id="btnModalClearLevels" type="button" class="btn hidden" style="padding:3px 6px;font-size:11px;" title="Eigene Linien dieses Titels löschen">🗑</button>
           <button id="btnExportModalPng" type="button" class="btn" style="padding:3px 6px;font-size:11px;" title="Chart als PNG-Bild speichern">📷</button>
           <div class="segmented">
             <button data-mtype="line" class="mtype-btn">Linie</button>
@@ -615,6 +642,6 @@
 
   <div id="swipeToast" class="swipe-toast" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=1.8.0"></script>
+  <script type="module" src="./app.js?v=1.9.0"></script>
 </body>
 </html>
