@@ -1,0 +1,14 @@
+{
+  "name": "euroboerse-27",
+  "version": "1.0.0",
+  "description": "Live EU-27 Stock Market App covering all 27 European Union exchanges including Hungary, Romania, CEE & Baltics",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

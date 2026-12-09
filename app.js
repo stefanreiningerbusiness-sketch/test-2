@@ -1,0 +1,1028 @@
+import { FX_PER_EUR, CURR_SYMBOL, buildMarketDataset } from './data/eu-markets.js';
+
+const { markets: MARKETS, allStocks: ALL_STOCKS, marketByCode: MARKET_BY_CODE, stockById: STOCK_BY_ID } = buildMarketDataset();
+const liveFx = { ...FX_PER_EUR };
+
+const STORAGE_KEY = 'euroboerse27_repo_v2';
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch {}
+
+const state = {
+  lang: saved?.lang || 'de',
+  theme: saved?.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+  currencyMode: saved?.currencyMode || 'EUR',
+  activeTab: 'markets',
+  liveConnected: false,
+  liveStats: null,
+  liveFetchedAt: null,
+  liveFxDate: null,
+  regionFilter: 'all',
+  tierFilter: 'all',
+  currFilter: 'all',
+  marketSearch: '',
+  marketSort: 'mcap_desc',
+  marketViewMode: 'cards',
+  selectedMarketCode: 'HU',
+  detailTf: '1M',
+  heatmapMetric: 'day',
+  screenerSearch: '',
+  screenerCountry: 'all',
+  screenerSector: 'all',
+  screenerSort: 'mcap_desc',
+  screenerTier: 'all',
+  compareCodes: ['DE', 'HU', 'RO', 'PL', 'SI'],
+  compareTf: 'YTD',
+  watchlist: saved?.watchlist || ['DE:SAP', 'HU:OTP', 'RO:H2O', 'SI:KRKG', 'BG:SLYG', 'HR:HT'],
+  portfolio: saved?.portfolio || [
+    { id: 'DE:SAP', qty: 12, avgPriceLocal: 185.00 },
+    { id: 'HU:OTP', qty: 80, avgPriceLocal: 38500.00 },
+    { id: 'RO:H2O', qty: 120, avgPriceLocal: 184.00 },
+    { id: 'SI:KRKG', qty: 20, avgPriceLocal: 146.00 },
+    { id: 'BG:SLYG', qty: 40, avgPriceLocal: 61.50 }
+  ],
+  modalStockId: null
+};
+
+const REGION_LABELS = {
+  de: { west: 'Westeuropa & DACH', north: 'Nordeuropa (Nordics)', south: 'Südeuropa & Mittelmeer', cee: 'Mittel- & Osteuropa (CEE)', baltic: 'Baltikum' },
+  en: { west: 'Western Europe & DACH', north: 'Northern Europe (Nordics)', south: 'Southern Europe & Med', cee: 'Central & Eastern Europe (CEE)', baltic: 'Baltics' }
+};
+
+const TIER_LABELS = {
+  de: { large: 'Groß', mid: 'Mittel', small: 'Klein' },
+  en: { large: 'Large', mid: 'Mid', small: 'Small' }
+};
+
+function persist() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      lang: state.lang,
+      theme: state.theme,
+      currencyMode: state.currencyMode,
+      watchlist: state.watchlist,
+      portfolio: state.portfolio
+    }));
+  } catch {}
+}
+
+const countryName = (m) => state.lang === 'de' ? m.nameDE : m.nameEN;
+const toEur = (amount, currency) => amount / (liveFx[currency] || 1);
+const fmtNum = (val, dec = 2) => val.toLocaleString(state.lang === 'de' ? 'de-DE' : 'en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+const fmtIndex = (val) => fmtNum(val, val >= 10000 ? 0 : 2);
+const fmtPct = (val) => `${val > 0 ? '+' : ''}${fmtNum(val, 2)}%`;
+const pctClass = (val) => val > 0.005 ? 'pos' : val < -0.005 ? 'neg' : 'muted';
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function fmtPrice(val, currency) {
+  if (state.currencyMode === 'EUR') {
+    const eurVal = toEur(val, currency);
+    return `€${fmtNum(eurVal, eurVal < 2 ? 3 : eurVal >= 1000 ? 0 : 2)}`;
+  }
+  const dec = val < 2 ? 3 : val >= 1000 ? 0 : 2;
+  return currency === 'EUR' ? `€${fmtNum(val, dec)}` : `${fmtNum(val, dec)} ${CURR_SYMBOL[currency] || currency}`;
+}
+
+function fmtMcapBn(bnEur) {
+  if (bnEur >= 1000) return `€${fmtNum(bnEur / 1000, 2)} Bio.`;
+  if (bnEur >= 1) return `€${fmtNum(bnEur, bnEur >= 100 ? 0 : 1)} Mrd.`;
+  return `€${fmtNum(bnEur * 1000, 0)} Mio.`;
+}
+
+function statusBadgeHtml(status, symbol = '') {
+  if (status === 'live') {
+    return `<span class="tag" style="color:var(--success);" title="Live: ${symbol}">● LIVE</span>`;
+  }
+  if (status === 'live_etf') {
+    return `<span class="tag" style="color:var(--success);" title="Live Index-ETF: ${symbol}">● LIVE ETF</span>`;
+  }
+  if (status === 'live_basket') {
+    return `<span class="tag" style="color:var(--success);" title="${symbol}">● LIVE</span>`;
+  }
+  return `<span class="tag" title="Referenzkurs (optional live via EODHD_API_KEY)">○ Ref.</span>`;
+}
+
+function getChartPalette() {
+  return ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5', '--chart-6'].map(cssVar);
+}
+
+// =========================================================================
+// LIVE BACKEND INTEGRATION (/api/live & /api/chart)
+// =========================================================================
+const loadedCharts = new Set();
+
+async function fetchLiveData(forceRefresh = false) {
+  const label = document.getElementById('liveLabel');
+  const dot = document.getElementById('liveDot');
+  if (label) label.textContent = state.lang === 'de' ? 'Aktualisiere…' : 'Updating…';
+
+  try {
+    const res = await fetch(`/api/live${forceRefresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
+
+    if (payload.fx?.rates) {
+      Object.assign(liveFx, payload.fx.rates);
+      state.liveFxDate = payload.fx.date;
+    }
+
+    for (const [code, upd] of Object.entries(payload.markets || {})) {
+      const m = MARKET_BY_CODE[code];
+      if (!m) continue;
+      m.indexValue = upd.indexValue;
+      m.changePct = upd.changePct;
+      m.liveStatus = upd.liveStatus;
+      m.sourceSymbol = upd.sourceSymbol;
+      m.liveUpdatedAt = upd.updatedAt;
+      if (Array.isArray(upd.series1M) && upd.series1M.length >= 4) {
+        m.history['1M'] = upd.series1M;
+        m.history['1D'] = upd.series1M.slice(-14);
+      }
+    }
+
+    for (const [id, upd] of Object.entries(payload.stocks || {})) {
+      const st = STOCK_BY_ID[id];
+      if (!st) continue;
+      st.p = upd.p;
+      st.c = upd.c;
+      st.liveStatus = upd.liveStatus;
+      st.sourceSymbol = upd.sourceSymbol;
+      st.liveUpdatedAt = upd.updatedAt;
+      if (Array.isArray(upd.series1M) && upd.series1M.length >= 4) {
+        st.history = upd.series1M;
+      }
+    }
+
+    state.liveConnected = true;
+    state.liveStats = payload.stats;
+    state.liveFetchedAt = payload.fetchedAt;
+
+    const timeStr = new Date(payload.fetchedAt).toLocaleTimeString(state.lang === 'de' ? 'de-DE' : 'en-US', {
+      hour: '2-digit', minute: '2-digit'
+    });
+    if (dot) dot.classList.remove('paused');
+    if (label) label.textContent = `LIVE ${payload.stats.liveMarkets}/27 · ${timeStr}`;
+
+    const footerEl = document.getElementById('footerDataSource');
+    if (footerEl) {
+      footerEl.textContent = `Live aktiv: ${payload.stats.liveMarkets}/27 Märkte & ${payload.stats.liveStocks}/135 Aktien · EZB-FX (${payload.fx?.date || 'heute'})${payload.stats.eodhdEnabled ? ' · EODHD aktiv' : ''}`;
+    }
+
+    refreshAll();
+    // Also fetch active chart timeframe if live
+    fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+  } catch {
+    state.liveConnected = false;
+    if (dot) dot.classList.add('paused');
+    if (label) label.textContent = state.lang === 'de' ? 'Offline-Snapshot' : 'Offline Snapshot';
+  }
+}
+
+async function fetchMarketChartIfLive(code, tf) {
+  const m = MARKET_BY_CODE[code];
+  if (!m || !m.yahooIndex || !state.liveConnected) return;
+  const key = `${code}:${tf}`;
+  if (loadedCharts.has(key)) return;
+  try {
+    const res = await fetch(`/api/chart?symbol=${encodeURIComponent(m.yahooIndex)}&tf=${encodeURIComponent(tf)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.values) && data.values.length >= 3) {
+      if (m.indexMode === 'etf_proxy' && m.code !== 'RO') {
+        const last = data.values[data.values.length - 1];
+        const scale = last > 0 ? m.indexValue / last : 1;
+        m.history[tf] = data.values.map(v => v * scale);
+      } else {
+        m.history[tf] = data.values;
+      }
+      loadedCharts.add(key);
+      if (state.activeTab === 'markets' && state.selectedMarketCode === code && state.detailTf === tf) {
+        renderMarketDetail();
+      }
+      if (state.activeTab === 'compare' && state.compareCodes.includes(code) && state.compareTf === tf) {
+        drawCompareChart();
+      }
+    }
+  } catch {}
+}
+
+// =========================================================================
+// CHARTS
+// =========================================================================
+function drawSparkline(canvas, data, positive) {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height, pad = 2;
+  const min = Math.min(...data), max = Math.max(...data), span = max - min || 1;
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = pad + (i / (data.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((v - min) / span) * (h - pad * 2);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = positive ? cssVar('--success') : cssVar('--error');
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+}
+
+function drawDetailChart(canvas, data, positive, tooltipEl, label) {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  const padL = 8, padR = 54, padT = 10, padB = 20;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const min = Math.min(...data), max = Math.max(...data), span = max - min || 1;
+  const lineColor = positive ? cssVar('--success') : cssVar('--error');
+  const borderColor = cssVar('--border');
+  const mutedColor = cssVar('--muted');
+
+  function render(hoverIdx = -1) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = mutedColor;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (let g = 0; g <= 2; g++) {
+      const y = padT + (g / 2) * plotH;
+      const val = max - (g / 2) * span;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 0.7;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillText(fmtNum(val, val >= 1000 ? 0 : 1), padL + plotW + 6, y);
+    }
+
+    ctx.beginPath();
+    data.forEach((v, i) => {
+      const x = padL + (i / (data.length - 1)) * plotW;
+      const y = padT + plotH - ((v - min) / span) * plotH;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.lineTo(padL + plotW, padT + plotH);
+    ctx.lineTo(padL, padT + plotH);
+    ctx.closePath();
+    ctx.fillStyle = lineColor;
+    ctx.globalAlpha = 0.12;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath();
+    data.forEach((v, i) => {
+      const x = padL + (i / (data.length - 1)) * plotW;
+      const y = padT + plotH - ((v - min) / span) * plotH;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    if (hoverIdx >= 0 && hoverIdx < data.length) {
+      const x = padL + (hoverIdx / (data.length - 1)) * plotW;
+      const y = padT + plotH - ((data[hoverIdx] - min) / span) * plotH;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.strokeStyle = mutedColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = lineColor;
+      ctx.fill();
+    }
+  }
+
+  render();
+  canvas.onmousemove = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left - padL) / plotW));
+    const idx = Math.round(ratio * (data.length - 1));
+    render(idx);
+    if (tooltipEl) {
+      const chg = ((data[idx] - data[0]) / data[0]) * 100;
+      tooltipEl.textContent = `${label}: ${fmtIndex(data[idx])} (${fmtPct(chg)})`;
+      tooltipEl.classList.remove('hidden');
+    }
+  };
+  canvas.onmouseleave = () => {
+    render(-1);
+    if (tooltipEl) tooltipEl.classList.add('hidden');
+  };
+}
+
+function drawCompareChart() {
+  const canvas = document.getElementById('compareCanvas');
+  const tooltip = document.getElementById('compareTooltip');
+  if (!canvas || state.activeTab !== 'compare') return;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width, h = rect.height;
+  const padL = 10, padR = 54, padT = 14, padB = 20;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const palette = getChartPalette();
+  const borderColor = cssVar('--border');
+  const mutedColor = cssVar('--muted');
+
+  const seriesList = state.compareCodes.map((code, idx) => {
+    const m = MARKET_BY_CODE[code];
+    const raw = m.history[state.compareTf] || m.history['YTD'];
+    return { market: m, norm: raw.map(v => (v / raw[0]) * 100), color: palette[idx % palette.length] };
+  });
+  if (!seriesList.length) return;
+
+  const allVals = seriesList.flatMap(s => s.norm);
+  const min = Math.min(98, ...allVals), max = Math.max(102, ...allVals), span = max - min || 1;
+
+  function render(hoverIdx = -1) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = mutedColor;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (let g = 0; g <= 4; g++) {
+      const y = padT + (g / 4) * plotH;
+      const val = max - (g / 4) * span;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 0.7;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillText(fmtNum(val, 1), padL + plotW + 6, y);
+    }
+
+    const y100 = padT + plotH - ((100 - min) / span) * plotH;
+    ctx.beginPath();
+    ctx.moveTo(padL, y100);
+    ctx.lineTo(padL + plotW, y100);
+    ctx.strokeStyle = mutedColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    seriesList.forEach(s => {
+      ctx.beginPath();
+      s.norm.forEach((v, i) => {
+        const x = padL + (i / (s.norm.length - 1)) * plotW;
+        const y = padT + plotH - ((v - min) / span) * plotH;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    });
+
+    if (hoverIdx >= 0) {
+      const len = seriesList[0].norm.length;
+      const idx = Math.min(len - 1, hoverIdx);
+      const x = padL + (idx / (len - 1)) * plotW;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.strokeStyle = mutedColor;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      seriesList.forEach(s => {
+        const mappedIdx = Math.round((idx / Math.max(1, len - 1)) * (s.norm.length - 1));
+        const v = s.norm[mappedIdx];
+        const y = padT + plotH - ((v - min) / span) * plotH;
+        ctx.beginPath();
+        ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = s.color;
+        ctx.fill();
+      });
+    }
+  }
+
+  render();
+  canvas.onmousemove = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const len = seriesList[0].norm.length;
+    const idx = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left - padL) / plotW)) * (len - 1));
+    render(idx);
+    tooltip.innerHTML = seriesList.map(s => {
+      const mappedIdx = Math.round((idx / Math.max(1, len - 1)) * (s.norm.length - 1));
+      const val = s.norm[mappedIdx];
+      return `<div style="display:flex;justify-content:space-between;gap:12px;" class="tabular">
+        <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.color};margin-right:5px;"></span>${s.market.flag} ${s.market.indexName}</span>
+        <strong class="${pctClass(val - 100)}">${fmtNum(val, 1)} (${fmtPct(val - 100)})</strong>
+      </div>`;
+    }).join('');
+    tooltip.classList.remove('hidden');
+  };
+  canvas.onmouseleave = () => {
+    render(-1);
+    tooltip.classList.add('hidden');
+  };
+}
+
+// =========================================================================
+// RENDERERS
+// =========================================================================
+function applyThemeAndControls() {
+  document.documentElement.setAttribute('data-theme', state.theme);
+  document.getElementById('btnCurrEUR').classList.toggle('active', state.currencyMode === 'EUR');
+  document.getElementById('btnCurrLocal').classList.toggle('active', state.currencyMode === 'LOCAL');
+  document.getElementById('btnLangDE').classList.toggle('active', state.lang === 'de');
+  document.getElementById('btnLangEN').classList.toggle('active', state.lang === 'en');
+  document.getElementById('appTitle').textContent = state.lang === 'de' ? 'EuroBörse 27 — Alle EU-Aktienmärkte' : 'EuroBörse 27 — All EU Stock Markets';
+  document.getElementById('appSubtitle').textContent = state.lang === 'de'
+    ? '27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE & Baltikum · Live-Marktdaten'
+    : '27 national EU exchanges incl. Hungary, Romania, CEE & Baltics · Live Market Data';
+}
+
+function renderSummary() {
+  const avg = MARKETS.reduce((s, m) => s + m.changePct, 0) / MARKETS.length;
+  const up = MARKETS.filter(m => m.changePct >= 0).length;
+  const avgEl = document.getElementById('kpiAvgVal');
+  avgEl.textContent = fmtPct(avg);
+  avgEl.className = `kpi-val tabular ${pctClass(avg)}`;
+  document.getElementById('kpiBreadth').textContent = `${up}↑ / ${MARKETS.length - up}↓`;
+  document.getElementById('breadthUpBar').style.width = `${(up / MARKETS.length) * 100}%`;
+  document.getElementById('breadthDownBar').style.width = `${((MARKETS.length - up) / MARKETS.length) * 100}%`;
+
+  const top = [...MARKETS].sort((a, b) => b.changePct - a.changePct)[0];
+  document.getElementById('kpiTopName').textContent = `${top.flag} ${countryName(top)} · ${top.indexName}`;
+  document.getElementById('kpiTopMeta').textContent = `${fmtPct(top.changePct)} · ${fmtIndex(top.indexValue)}`;
+
+  const smallCee = MARKETS.filter(m => m.tier === 'small' || m.region === 'cee' || m.region === 'baltic');
+  const ceeAvg = smallCee.reduce((s, m) => s + m.changePct, 0) / smallCee.length;
+  const ceeEl = document.getElementById('kpiCeeVal');
+  ceeEl.textContent = fmtPct(ceeAvg);
+  ceeEl.className = `kpi-val tabular ${pctClass(ceeAvg)}`;
+  document.getElementById('badgeWatchCount').textContent = state.watchlist.length;
+}
+
+function getFilteredMarkets() {
+  const q = state.marketSearch.trim().toLowerCase();
+  const list = MARKETS.filter(m => {
+    if (state.regionFilter !== 'all' && m.region !== state.regionFilter) return false;
+    if (state.tierFilter !== 'all' && m.tier !== state.tierFilter) return false;
+    if (state.currFilter === 'eur' && !m.eurozone) return false;
+    if (state.currFilter === 'noneur' && m.eurozone) return false;
+    if (q) {
+      const hay = `${m.nameDE} ${m.nameEN} ${m.code} ${m.exchange} ${m.indexName} ${m.city} ${m.currency} ${m.mic}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  list.sort((a, b) => {
+    if (state.marketSort === 'mcap_asc') return a.mcapEurBn - b.mcapEurBn;
+    if (state.marketSort === 'chg_desc') return b.changePct - a.changePct;
+    if (state.marketSort === 'chg_asc') return a.changePct - b.changePct;
+    if (state.marketSort === 'ytd_desc') return b.ytdPct - a.ytdPct;
+    if (state.marketSort === 'name_asc') return countryName(a).localeCompare(countryName(b));
+    return b.mcapEurBn - a.mcapEurBn;
+  });
+  return list;
+}
+
+function renderMarketsList() {
+  document.querySelectorAll('.region-pill').forEach(b => b.classList.toggle('active', b.dataset.region === state.regionFilter));
+  document.querySelectorAll('.tier-pill').forEach(b => b.classList.toggle('active', b.dataset.tier === state.tierFilter));
+  document.querySelectorAll('.curr-pill').forEach(b => b.classList.toggle('active', b.dataset.currfilter === state.currFilter));
+  document.getElementById('btnViewCards').classList.toggle('active', state.marketViewMode === 'cards');
+  document.getElementById('btnViewTable').classList.toggle('active', state.marketViewMode === 'table');
+
+  const list = getFilteredMarkets();
+  document.getElementById('marketsCountLabel').textContent = `${list.length} / 27 EU-Märkte`;
+
+  const grid = document.getElementById('marketsGrid');
+  const tableWrap = document.getElementById('marketsTableWrap');
+
+  if (state.marketViewMode === 'cards') {
+    grid.classList.remove('hidden');
+    tableWrap.classList.add('hidden');
+    grid.innerHTML = list.map(m => `
+      <button type="button" data-market-code="${m.code}" class="market-card ${m.code === state.selectedMarketCode ? 'selected' : ''}">
+        <div class="mc-top">
+          <div style="min-width:0;">
+            <div class="mc-country">${m.flag} <span>${countryName(m)}</span> <span class="tag">${m.currency}</span> ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}</div>
+            <div class="mc-exchange">${m.exchange}</div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;" class="tabular">
+            <div style="font-weight:600;font-size:13px;">${fmtIndex(m.indexValue)}</div>
+            <div style="font-weight:600;font-size:12px;" class="${pctClass(m.changePct)}">${fmtPct(m.changePct)}</div>
+          </div>
+        </div>
+        <div class="mc-bottom">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <strong style="color:var(--fg);">${m.indexName}</strong> · ${TIER_LABELS[state.lang][m.tier]} · ${fmtMcapBn(m.mcapEurBn)}
+          </span>
+          <canvas data-spark="${m.code}" class="spark-canvas"></canvas>
+        </div>
+      </button>
+    `).join('') || `<div class="card muted" style="grid-column:1/-1;text-align:center;">Keine EU-Märkte für diesen Filter gefunden.</div>`;
+
+    grid.querySelectorAll('canvas[data-spark]').forEach(c => {
+      const m = MARKET_BY_CODE[c.dataset.spark];
+      if (m) drawSparkline(c, m.history['1D'], m.changePct >= 0);
+    });
+  } else {
+    grid.classList.add('hidden');
+    tableWrap.classList.remove('hidden');
+    document.getElementById('marketsTableBody').innerHTML = list.map(m => `
+      <tr data-market-code="${m.code}" style="cursor:pointer;${m.code === state.selectedMarketCode ? 'background:var(--surface-subtle);' : ''}">
+        <td>
+          <strong>${m.flag} ${countryName(m)}</strong> <span class="muted">(${m.currency})</span> ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}
+          <div class="muted" style="font-size:12px;">${m.exchange}</div>
+        </td>
+        <td><strong>${m.indexName}</strong></td>
+        <td class="num tabular">${fmtIndex(m.indexValue)}</td>
+        <td class="num tabular ${pctClass(m.changePct)}"><strong>${fmtPct(m.changePct)}</strong></td>
+        <td class="num tabular ${pctClass(m.ytdPct)}">${fmtPct(m.ytdPct)}</td>
+        <td class="num tabular">${fmtMcapBn(m.mcapEurBn)}</td>
+      </tr>
+    `).join('');
+  }
+
+  document.querySelectorAll('[data-market-code]').forEach(el => {
+    el.onclick = () => {
+      state.selectedMarketCode = el.dataset.marketCode;
+      renderMarketsList();
+      renderMarketDetail();
+      fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+    };
+  });
+}
+
+function renderMarketDetail() {
+  const m = MARKET_BY_CODE[state.selectedMarketCode] || MARKETS[0];
+  const pane = document.getElementById('marketDetailPane');
+  const series = m.history[state.detailTf] || m.history['1M'];
+  const periodPct = ((series[series.length - 1] - series[0]) / series[0]) * 100;
+  const fxNote = m.currency === 'EUR' ? 'Eurozone (EUR)' : `1 EUR = ${fmtNum(liveFx[m.currency], 2)} ${m.currency}`;
+
+  pane.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
+      <div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span style="font-size:20px;">${m.flag}</span>
+          <h2 style="margin:0;font-size:17px;">${countryName(m)}</h2>
+          <span class="tag">${m.mic}</span>
+          <span class="tag">${TIER_LABELS[state.lang][m.tier]}</span>
+          ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:2px;">${m.exchange} · ${m.city}${m.sourceSymbol ? ` · Feed: ${m.sourceSymbol}` : ''}</div>
+      </div>
+      <button id="btnAddToCompare" type="button" class="btn">+ Vergleichen</button>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;">
+      <div>
+        <div class="muted" style="font-size:12px;">${m.indexName}</div>
+        <div style="display:flex;align-items:baseline;gap:8px;" class="tabular">
+          <strong style="font-size:22px;">${fmtIndex(m.indexValue)}</strong>
+          <span style="font-weight:600;font-size:13px;" class="${pctClass(m.changePct)}">${fmtPct(m.changePct)} (1T)</span>
+        </div>
+      </div>
+      <div class="segmented">
+        ${['1D','1W','1M','YTD','1Y'].map(tf => `<button data-dtf="${tf}" class="dtf-btn ${state.detailTf === tf ? 'active' : ''}">${tf === '1D' ? '1T' : tf === '1Y' ? '1J' : tf}</button>`).join('')}
+      </div>
+    </div>
+
+    <div class="chart-box">
+      <canvas id="detailChartCanvas"></canvas>
+      <div id="detailChartTooltip" class="chart-tooltip hidden tabular"></div>
+    </div>
+
+    <div class="detail-metrics">
+      <div class="metric-box"><div class="kpi-label">Marktkapitalisierung</div><div class="tabular" style="font-weight:600;">${fmtMcapBn(m.mcapEurBn)}</div></div>
+      <div class="metric-box"><div class="kpi-label">Ø KGV / Dividende</div><div class="tabular" style="font-weight:600;">${fmtNum(m.pe, 1)} · ${fmtNum(m.divYield, 1)}%</div></div>
+      <div class="metric-box"><div class="kpi-label">Währung (EZB Live-FX)</div><div style="font-weight:600;">${fxNote}</div></div>
+      <div class="metric-box"><div class="kpi-label">Handelszeit</div><div class="tabular" style="font-weight:600;">${m.hours}</div></div>
+    </div>
+
+    <p class="muted" style="margin:0;font-size:12.5px;">${state.lang === 'de' ? m.summaryDE : m.summaryEN}</p>
+
+    <div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
+        <strong>5 Leitwerte an dieser Börse</strong>
+        <span class="muted">${state.currencyMode === 'EUR' ? 'Kurse in EUR' : `Kurse in ${m.currency}`}</span>
+      </div>
+      <div class="stock-list">
+        ${m.stocks.map(st => {
+          const watched = state.watchlist.includes(st.id);
+          return `
+            <div class="stock-row">
+              <button type="button" data-open-stock="${st.id}" class="stock-row-btn">
+                <div style="font-size:13px;"><strong>${st.t}</strong> <span class="muted">${st.n}</span> ${statusBadgeHtml(st.liveStatus, st.sourceSymbol || '')}</div>
+                <div class="muted" style="font-size:11.5px;">${st.s} · KGV ${fmtNum(st.pe, 1)} · Div ${fmtNum(st.d, 1)}%</div>
+              </button>
+              <div style="text-align:right;" class="tabular">
+                <div style="font-weight:600;font-size:13px;">${fmtPrice(st.p, st.currency)}</div>
+                <div style="font-size:12px;" class="${pctClass(st.c)}">${fmtPct(st.c)}</div>
+              </div>
+              <button type="button" data-toggle-watch="${st.id}" class="btn btn-subtle" style="padding:4px 7px;color:${watched ? 'var(--warning)' : 'var(--muted)'};">${watched ? '★' : '☆'}</button>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btnAddToCompare').onclick = () => {
+    if (!state.compareCodes.includes(m.code)) {
+      if (state.compareCodes.length >= 6) state.compareCodes.shift();
+      state.compareCodes.push(m.code);
+    }
+    switchTab('compare');
+  };
+  pane.querySelectorAll('.dtf-btn').forEach(b => b.onclick = () => {
+    state.detailTf = b.dataset.dtf;
+    renderMarketDetail();
+    fetchMarketChartIfLive(m.code, state.detailTf);
+  });
+  pane.querySelectorAll('[data-open-stock]').forEach(b => b.onclick = () => openStockModal(b.dataset.openStock));
+  pane.querySelectorAll('[data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
+
+  requestAnimationFrame(() => {
+    drawDetailChart(document.getElementById('detailChartCanvas'), series, periodPct >= 0, document.getElementById('detailChartTooltip'), m.indexName);
+  });
+}
+
+function renderHeatmap() {
+  document.querySelectorAll('.hm-metric-btn').forEach(b => b.classList.toggle('active', b.dataset.hm === state.heatmapMetric));
+  const regions = ['cee', 'baltic', 'west', 'south', 'north'];
+  document.getElementById('heatmapContainer').innerHTML = regions.map(reg => {
+    const list = MARKETS.filter(m => m.region === reg);
+    return `
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;">
+          <strong>${REGION_LABELS[state.lang][reg]} (${list.length})</strong>
+          <span class="muted tabular">Ø ${fmtPct(list.reduce((s, m) => s + (state.heatmapMetric === 'day' ? m.changePct : state.heatmapMetric === 'ytd' ? m.ytdPct : m.divYield), 0) / list.length)}</span>
+        </div>
+        <div class="hm-grid">
+          ${list.map(m => {
+            const val = state.heatmapMetric === 'day' ? m.changePct : state.heatmapMetric === 'ytd' ? m.ytdPct : m.divYield;
+            const clr = state.heatmapMetric === 'div' ? 'var(--primary)' : (val >= 0 ? 'var(--success)' : 'var(--error)');
+            const pctMix = state.heatmapMetric === 'div'
+              ? Math.min(30, Math.max(8, Math.round(val * 4)))
+              : Math.min(32, Math.max(8, Math.round(Math.abs(val) * (state.heatmapMetric === 'day' ? 18 : 1.3))));
+            return `
+              <button type="button" data-hm-code="${m.code}" class="hm-tile" style="background:color-mix(in srgb, ${clr} ${pctMix}%, var(--bg));">
+                <div style="display:flex;justify-content:space-between;font-size:12px;">
+                  <strong>${m.flag} ${countryName(m)}</strong>
+                  <span class="muted">${m.currency}</span>
+                </div>
+                <div class="muted" style="font-size:11.5px;margin-top:2px;">${m.indexName}</div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px;" class="tabular">
+                  <strong style="font-size:15px;" class="${state.heatmapMetric === 'div' ? '' : pctClass(val)}">${state.heatmapMetric === 'div' ? fmtNum(val, 1) + '%' : fmtPct(val)}</strong>
+                  <span class="muted" style="font-size:11.5px;">${fmtMcapBn(m.mcapEurBn)}</span>
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+      </div>`;
+  }).join('');
+
+  document.querySelectorAll('[data-hm-code]').forEach(b => b.onclick = () => {
+    state.selectedMarketCode = b.dataset.hmCode;
+    switchTab('markets');
+  });
+}
+
+function initScreenerDropdowns() {
+  const cSel = document.getElementById('screenerCountry');
+  const sSel = document.getElementById('screenerSector');
+  cSel.innerHTML = `<option value="all">Alle 27 EU-Länder</option>` +
+    [...MARKETS].sort((a, b) => a.nameDE.localeCompare(b.nameDE)).map(m => `<option value="${m.code}">${m.flag} ${m.nameDE} (${m.indexName})</option>`).join('');
+  sSel.innerHTML = `<option value="all">Alle Sektoren</option>` +
+    [...new Set(ALL_STOCKS.map(s => s.s))].sort().map(s => `<option value="${s}">${s}</option>`).join('');
+}
+
+function renderScreener() {
+  const q = state.screenerSearch.trim().toLowerCase();
+  const list = ALL_STOCKS.filter(st => {
+    const m = MARKET_BY_CODE[st.marketCode];
+    if (state.screenerCountry !== 'all' && st.marketCode !== state.screenerCountry) return false;
+    if (state.screenerSector !== 'all' && st.s !== state.screenerSector) return false;
+    if (state.screenerTier === 'small' && m.tier !== 'small') return false;
+    if (state.screenerTier === 'cee_baltic' && m.region !== 'cee' && m.region !== 'baltic') return false;
+    if (q && !`${st.t} ${st.n} ${st.s} ${m.nameDE} ${m.nameEN} ${m.indexName} ${m.exchange}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  list.sort((a, b) => {
+    if (state.screenerSort === 'chg_desc') return b.c - a.c;
+    if (state.screenerSort === 'chg_asc') return a.c - b.c;
+    if (state.screenerSort === 'div_desc') return b.d - a.d;
+    if (state.screenerSort === 'pe_asc') return a.pe - b.pe;
+    return b.m - a.m;
+  });
+
+  document.querySelectorAll('.stier-btn').forEach(b => b.classList.toggle('active', b.dataset.stier === state.screenerTier));
+  document.getElementById('screenerCount').textContent = `${list.length} / 135 Aktien`;
+  document.getElementById('screenerTableBody').innerHTML = list.map(st => {
+    const m = MARKET_BY_CODE[st.marketCode];
+    const watched = state.watchlist.includes(st.id);
+    return `
+      <tr>
+        <td>
+          <button type="button" data-open-stock="${st.id}" class="stock-row-btn">
+            <strong>${st.t}</strong> ${statusBadgeHtml(st.liveStatus, st.sourceSymbol || '')}
+            <div class="muted" style="font-size:12px;">${st.n}</div>
+          </button>
+        </td>
+        <td>${m.flag} ${countryName(m)}<div class="muted" style="font-size:11.5px;">${m.mic} · ${m.currency}</div></td>
+        <td>${st.s}</td>
+        <td class="num tabular"><strong>${fmtPrice(st.p, st.currency)}</strong></td>
+        <td class="num tabular ${pctClass(st.c)}"><strong>${fmtPct(st.c)}</strong></td>
+        <td class="num tabular">${fmtNum(st.pe, 1)}</td>
+        <td class="num tabular">${fmtNum(st.d, 1)}%</td>
+        <td class="num tabular">${fmtMcapBn(st.m)}</td>
+        <td class="num">
+          <button type="button" data-toggle-watch="${st.id}" class="btn" style="padding:4px 7px;color:${watched ? 'var(--warning)' : 'var(--muted)'};">${watched ? '★' : '☆'}</button>
+          <button type="button" data-open-stock="${st.id}" class="btn btn-subtle" style="padding:4px 8px;">Handeln</button>
+        </td>
+      </tr>`;
+  }).join('');
+
+  document.querySelectorAll('#screenerTableBody [data-open-stock]').forEach(b => b.onclick = () => openStockModal(b.dataset.openStock));
+  document.querySelectorAll('#screenerTableBody [data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
+}
+
+function renderCompareView() {
+  const palette = getChartPalette();
+  document.querySelectorAll('.ctf-btn').forEach(b => b.classList.toggle('active', b.dataset.ctf === state.compareTf));
+  document.getElementById('compareChips').innerHTML = state.compareCodes.map((code, idx) => {
+    const m = MARKET_BY_CODE[code];
+    const raw = m.history[state.compareTf] || m.history['YTD'];
+    const chg = ((raw[raw.length - 1] - raw[0]) / raw[0]) * 100;
+    return `
+      <span class="btn" style="cursor:default;">
+        <span style="width:9px;height:9px;border-radius:50%;background:${palette[idx % palette.length]};display:inline-block;"></span>
+        <strong>${m.flag} ${m.indexName}</strong>
+        <span class="tabular ${pctClass(chg)}">${fmtPct(chg)}</span>
+        <button type="button" data-rm-compare="${code}" style="border:none;background:none;color:var(--muted);cursor:pointer;padding:0 2px;">✕</button>
+      </span>`;
+  }).join('');
+
+  document.getElementById('comparePicker').innerHTML = MARKETS.map(m => `
+    <button type="button" data-pick-compare="${m.code}" class="btn ${state.compareCodes.includes(m.code) ? 'btn-primary' : ''}">
+      ${m.flag} ${m.code} (${m.indexName})
+    </button>
+  `).join('');
+
+  document.querySelectorAll('[data-rm-compare]').forEach(b => b.onclick = () => {
+    if (state.compareCodes.length > 1) {
+      state.compareCodes = state.compareCodes.filter(c => c !== b.dataset.rmCompare);
+      renderCompareView();
+    }
+  });
+  document.querySelectorAll('[data-pick-compare]').forEach(b => b.onclick = () => {
+    const code = b.dataset.pickCompare;
+    if (state.compareCodes.includes(code)) {
+      if (state.compareCodes.length > 1) state.compareCodes = state.compareCodes.filter(c => c !== code);
+    } else {
+      if (state.compareCodes.length >= 6) state.compareCodes.shift();
+      state.compareCodes.push(code);
+    }
+    renderCompareView();
+  });
+
+  state.compareCodes.forEach(code => fetchMarketChartIfLive(code, state.compareTf));
+  requestAnimationFrame(drawCompareChart);
+}
+
+function renderPortfolioAndWatchlist() {
+  let totalEur = 0, totalCostEur = 0;
+  const byCountry = {};
+  const palette = getChartPalette();
+
+  document.getElementById('portfolioBody').innerHTML = state.portfolio.map(pos => {
+    const st = STOCK_BY_ID[pos.id];
+    if (!st) return '';
+    const m = MARKET_BY_CODE[st.marketCode];
+    const valEur = toEur(st.p * pos.qty, st.currency);
+    const costEur = toEur(pos.avgPriceLocal * pos.qty, st.currency);
+    const pnlEur = valEur - costEur;
+    const pnlPct = costEur > 0 ? (pnlEur / costEur) * 100 : 0;
+    totalEur += valEur;
+    totalCostEur += costEur;
+    byCountry[m.code] = (byCountry[m.code] || 0) + valEur;
+    return `
+      <tr>
+        <td><button type="button" data-open-stock="${st.id}" class="stock-row-btn"><strong>${m.flag} ${st.t}</strong><div class="muted" style="font-size:12px;">${st.n}</div></button></td>
+        <td class="num tabular">${pos.qty}</td>
+        <td class="num tabular">${fmtPrice(st.p, st.currency)}</td>
+        <td class="num tabular"><strong>€${fmtNum(valEur, 2)}</strong></td>
+        <td class="num tabular ${pctClass(pnlEur)}">${pnlEur >= 0 ? '+' : ''}€${fmtNum(pnlEur, 0)} (${fmtPct(pnlPct)})</td>
+        <td class="num"><button type="button" data-sell-pos="${st.id}" class="btn" style="padding:3px 7px;">✕</button></td>
+      </tr>`;
+  }).join('') || `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px;">Noch keine Positionen im Depot.</td></tr>`;
+
+  const pnlTotal = totalEur - totalCostEur;
+  const pnlPct = totalCostEur > 0 ? (pnlTotal / totalCostEur) * 100 : 0;
+  document.getElementById('portTotalEur').textContent = `€${fmtNum(totalEur, 2)}`;
+  const pnlEl = document.getElementById('portPnlEur');
+  pnlEl.textContent = `${pnlTotal >= 0 ? '+' : ''}€${fmtNum(pnlTotal, 2)} (${fmtPct(pnlPct)})`;
+  pnlEl.className = `tabular ${pctClass(pnlTotal)}`;
+
+  const entries = Object.entries(byCountry).sort((a, b) => b[1] - a[1]);
+  document.getElementById('portCountryCount').textContent = `${entries.length} / 27`;
+  document.getElementById('portAllocBar').innerHTML = entries.map(([code, val], idx) =>
+    `<div style="width:${totalEur > 0 ? (val / totalEur) * 100 : 0}%;background:${palette[idx % palette.length]};"></div>`
+  ).join('');
+  document.getElementById('portAllocLegend').innerHTML = entries.map(([code, val], idx) => {
+    const m = MARKET_BY_CODE[code];
+    return `<span class="tabular"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${palette[idx % palette.length]};margin-right:4px;"></span>${m.flag} ${countryName(m)} (${m.currency}) ${fmtNum(totalEur > 0 ? (val / totalEur) * 100 : 0, 1)}%</span>`;
+  }).join('');
+
+  document.getElementById('watchlistSubCount').textContent = `${state.watchlist.length} Einträge`;
+  document.getElementById('watchlistContainer').innerHTML = state.watchlist.map(id => {
+    const st = STOCK_BY_ID[id];
+    if (!st) return '';
+    const m = MARKET_BY_CODE[st.marketCode];
+    return `
+      <div class="stock-row" style="border:1px solid var(--border-subtle);border-radius:var(--radius-sm);">
+        <button type="button" data-open-stock="${st.id}" class="stock-row-btn">
+          <strong>${m.flag} ${st.t} · ${st.n}</strong>
+          <div class="muted" style="font-size:12px;">${m.exchange} (${m.currency})</div>
+        </button>
+        <div style="text-align:right;" class="tabular">
+          <strong>${fmtPrice(st.p, st.currency)}</strong>
+          <div style="font-size:12px;" class="${pctClass(st.c)}">${fmtPct(st.c)}</div>
+        </div>
+        <button type="button" data-toggle-watch="${st.id}" class="btn btn-subtle" style="padding:4px 7px;color:var(--warning);">★</button>
+      </div>`;
+  }).join('') || `<div class="muted" style="text-align:center;padding:20px;">Watchlist ist leer.</div>`;
+
+  document.querySelectorAll('#view-portfolio [data-open-stock]').forEach(b => b.onclick = () => openStockModal(b.dataset.openStock));
+  document.querySelectorAll('#view-portfolio [data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
+  document.querySelectorAll('[data-sell-pos]').forEach(b => b.onclick = () => {
+    state.portfolio = state.portfolio.filter(p => p.id !== b.dataset.sellPos);
+    persist();
+    renderPortfolioAndWatchlist();
+  });
+}
+
+// =========================================================================
+// MODAL & INTERACTIONS
+// =========================================================================
+function openStockModal(stockId) {
+  const st = STOCK_BY_ID[stockId];
+  if (!st) return;
+  const m = MARKET_BY_CODE[st.marketCode];
+  state.modalStockId = stockId;
+  document.getElementById('modalStockBadge').textContent = `${m.flag} ${countryName(m)} · ${m.exchange} (${m.mic}) · ${st.s}${st.sourceSymbol ? ` · Live: ${st.sourceSymbol}` : ''}`;
+  document.getElementById('modalStockTitle').textContent = `${st.t} — ${st.n}`;
+  document.getElementById('modalPrice').textContent = `${fmtPrice(st.p, st.currency)} (${fmtPct(st.c)})`;
+  document.getElementById('modalMetrics').textContent = `${fmtNum(st.pe, 1)} / ${fmtNum(st.d, 1)}%`;
+  document.getElementById('modalMcap').textContent = fmtMcapBn(st.m);
+
+  const qtyInput = document.getElementById('modalQty');
+  qtyInput.value = st.p > 1000 ? 1 : 10;
+  const updatePreview = () => {
+    const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
+    document.getElementById('modalOrderEur').textContent = `€${fmtNum(toEur(st.p * qty, st.currency), 2)}`;
+  };
+  qtyInput.oninput = updatePreview;
+  updatePreview();
+  document.getElementById('btnModalWatch').textContent = state.watchlist.includes(st.id) ? '★ Auf Watchlist' : '☆ Watchlist';
+  document.getElementById('tradeModal').classList.remove('hidden');
+
+  requestAnimationFrame(() => {
+    drawDetailChart(document.getElementById('modalChartCanvas'), st.history, st.c >= 0, null, st.t);
+  });
+}
+
+function closeStockModal() {
+  state.modalStockId = null;
+  document.getElementById('tradeModal').classList.add('hidden');
+}
+
+function toggleWatchlist(stockId) {
+  state.watchlist = state.watchlist.includes(stockId)
+    ? state.watchlist.filter(id => id !== stockId)
+    : [stockId, ...state.watchlist];
+  persist();
+  renderSummary();
+  if (state.activeTab === 'markets') renderMarketDetail();
+  if (state.activeTab === 'screener') renderScreener();
+  if (state.activeTab === 'portfolio') renderPortfolioAndWatchlist();
+  if (state.modalStockId === stockId) {
+    document.getElementById('btnModalWatch').textContent = state.watchlist.includes(stockId) ? '★ Auf Watchlist' : '☆ Watchlist';
+  }
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  ['markets', 'heatmap', 'screener', 'compare', 'portfolio'].forEach(id => {
+    document.getElementById(`view-${id}`).classList.toggle('hidden', id !== tab);
+  });
+  document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  if (tab === 'markets') { renderMarketsList(); renderMarketDetail(); }
+  if (tab === 'heatmap') renderHeatmap();
+  if (tab === 'screener') renderScreener();
+  if (tab === 'compare') renderCompareView();
+  if (tab === 'portfolio') renderPortfolioAndWatchlist();
+}
+
+function refreshAll() {
+  applyThemeAndControls();
+  renderSummary();
+  switchTab(state.activeTab);
+}
+
+// Bindings
+document.querySelectorAll('.nav-tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+document.getElementById('btnLiveRefresh').onclick = () => fetchLiveData(true);
+document.getElementById('btnCurrEUR').onclick = () => { state.currencyMode = 'EUR'; persist(); refreshAll(); };
+document.getElementById('btnCurrLocal').onclick = () => { state.currencyMode = 'LOCAL'; persist(); refreshAll(); };
+document.getElementById('btnLangDE').onclick = () => { state.lang = 'de'; persist(); refreshAll(); };
+document.getElementById('btnLangEN').onclick = () => { state.lang = 'en'; persist(); refreshAll(); };
+document.getElementById('btnThemeToggle').onclick = () => {
+  state.theme = state.theme === 'dark' ? 'light' : 'dark';
+  persist();
+  refreshAll();
+};
+
+document.getElementById('marketSearch').oninput = (e) => { state.marketSearch = e.target.value; renderMarketsList(); };
+document.getElementById('marketSort').onchange = (e) => { state.marketSort = e.target.value; renderMarketsList(); };
+document.getElementById('btnViewCards').onclick = () => { state.marketViewMode = 'cards'; renderMarketsList(); };
+document.getElementById('btnViewTable').onclick = () => { state.marketViewMode = 'table'; renderMarketsList(); };
+document.querySelectorAll('.region-pill').forEach(b => b.onclick = () => { state.regionFilter = b.dataset.region; renderMarketsList(); });
+document.querySelectorAll('.tier-pill').forEach(b => b.onclick = () => { state.tierFilter = b.dataset.tier; renderMarketsList(); });
+document.querySelectorAll('.curr-pill').forEach(b => b.onclick = () => { state.currFilter = b.dataset.currfilter; renderMarketsList(); });
+document.querySelectorAll('.hm-metric-btn').forEach(b => b.onclick = () => { state.heatmapMetric = b.dataset.hm; renderHeatmap(); });
+
+document.getElementById('stockSearch').oninput = (e) => { state.screenerSearch = e.target.value; renderScreener(); };
+document.getElementById('screenerCountry').onchange = (e) => { state.screenerCountry = e.target.value; renderScreener(); };
+document.getElementById('screenerSector').onchange = (e) => { state.screenerSector = e.target.value; renderScreener(); };
+document.getElementById('screenerSort').onchange = (e) => { state.screenerSort = e.target.value; renderScreener(); };
+document.querySelectorAll('.stier-btn').forEach(b => b.onclick = () => { state.screenerTier = b.dataset.stier; renderScreener(); });
+
+document.querySelectorAll('.ctf-btn').forEach(b => b.onclick = () => { state.compareTf = b.dataset.ctf; renderCompareView(); });
+document.querySelectorAll('.preset-btn').forEach(b => b.onclick = () => {
+  const presets = {
+    cee_vs_dax: ['DE', 'HU', 'RO', 'PL', 'SI'],
+    baltic: ['EE', 'LT', 'LV', 'SE', 'FI'],
+    small_eu: ['BG', 'HR', 'SK', 'CY', 'MT'],
+    core_eu: ['DE', 'FR', 'NL', 'IT', 'ES']
+  };
+  state.compareCodes = presets[b.dataset.preset] || ['DE', 'HU', 'RO'];
+  renderCompareView();
+});
+
+document.getElementById('btnCloseModal').onclick = closeStockModal;
+document.getElementById('tradeModal').onclick = (e) => { if (e.target.id === 'tradeModal') closeStockModal(); };
+document.getElementById('btnModalWatch').onclick = () => { if (state.modalStockId) toggleWatchlist(state.modalStockId); };
+document.getElementById('btnModalBuy').onclick = () => {
+  const st = STOCK_BY_ID[state.modalStockId];
+  if (!st) return;
+  const qty = Math.max(1, parseInt(document.getElementById('modalQty').value, 10) || 1);
+  const existing = state.portfolio.find(p => p.id === st.id);
+  if (existing) {
+    existing.avgPriceLocal = ((existing.avgPriceLocal * existing.qty) + (st.p * qty)) / (existing.qty + qty);
+    existing.qty += qty;
+  } else {
+    state.portfolio.push({ id: st.id, qty, avgPriceLocal: st.p });
+  }
+  persist();
+  closeStockModal();
+  switchTab('portfolio');
+};
+document.getElementById('btnResetPortfolio').onclick = () => {
+  state.portfolio = [
+    { id: 'DE:SAP', qty: 12, avgPriceLocal: 185.00 },
+    { id: 'HU:OTP', qty: 80, avgPriceLocal: 38500.00 },
+    { id: 'RO:H2O', qty: 120, avgPriceLocal: 184.00 },
+    { id: 'SI:KRKG', qty: 20, avgPriceLocal: 146.00 },
+    { id: 'BG:SLYG', qty: 40, avgPriceLocal: 61.50 }
+  ];
+  persist();
+  renderPortfolioAndWatchlist();
+};
+
+window.addEventListener('resize', () => {
+  if (state.activeTab === 'markets') renderMarketDetail();
+  if (state.activeTab === 'compare') drawCompareChart();
+});
+
+initScreenerDropdowns();
+refreshAll();
+fetchLiveData(false);
+setInterval(() => fetchLiveData(false), 60_000);
