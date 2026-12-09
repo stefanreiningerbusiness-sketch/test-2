@@ -32,12 +32,13 @@ class MainActivity : AppCompatActivity() {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
-                cacheMode = WebSettings.LOAD_DEFAULT
+                cacheMode = WebSettings.LOAD_NO_CACHE
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 builtInZoomControls = false
                 displayZoomControls = false
             }
+            clearCache(true)
 
             webViewClient = object : WebViewClientCompat() {
                 override fun shouldInterceptRequest(

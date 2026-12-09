@@ -612,6 +612,7 @@ tbody tr:hover { background: var(--surface-subtle); }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .master-detail, .portfolio-grid { grid-template-columns: 1fr; }
   .detail-panel { position: static; }
+  .stock-list { max-height: none; overflow-y: visible; }
   .hm-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
