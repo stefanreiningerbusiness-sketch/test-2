@@ -332,10 +332,13 @@ class LiveMarketApi(context: Context) {
         }
 
         val (range, interval) = when (tf) {
+            "15m" -> "5d" to "15m"
             "1D" -> "1d" to "15m"
             "1W" -> "5d" to "1h"
+            "3M" -> "3mo" to "1d"
             "YTD" -> "ytd" to "1d"
             "1Y" -> "1y" to "1wk"
+            "5Y" -> "5y" to "1mo"
             else -> "1mo" to "1d"
         }
 
@@ -343,16 +346,38 @@ class LiveMarketApi(context: Context) {
         for (host in listOf("query2.finance.yahoo.com", "query1.finance.yahoo.com")) {
             try {
                 val url = "https://$host/v8/finance/chart/$enc?range=$range&interval=$interval"
-                val json = JSONObject(httpGet(url, 7000))
+                val json = JSONObject(httpGet(url, 8000))
                 val res = json.optJSONObject("chart")?.optJSONArray("result")?.optJSONObject(0) ?: continue
-                val closeArr = res.optJSONObject("indicators")
-                    ?.optJSONArray("quote")?.optJSONObject(0)
-                    ?.optJSONArray("close") ?: continue
+                val q = res.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0) ?: continue
+                val closeArr = q.optJSONArray("close") ?: continue
+                val openArr = q.optJSONArray("open")
+                val highArr = q.optJSONArray("high")
+                val lowArr = q.optJSONArray("low")
+                val tsArr = res.optJSONArray("timestamp")
 
                 val values = JSONArray()
+                val timestamps = JSONArray()
+                val candles = JSONArray()
                 for (i in 0 until closeArr.length()) {
-                    val v = closeArr.optDouble(i, Double.NaN)
-                    if (!v.isNaN() && v.isFinite() && v > 0.0) values.put(v)
+                    val c = closeArr.optDouble(i, Double.NaN)
+                    if (c.isNaN() || !c.isFinite() || c <= 0.0) continue
+                    val rawO = openArr?.optDouble(i, Double.NaN) ?: Double.NaN
+                    val o = if (!rawO.isNaN() && rawO.isFinite() && rawO > 0.0) rawO else c
+                    val rawH = highArr?.optDouble(i, Double.NaN) ?: Double.NaN
+                    val h = if (!rawH.isNaN() && rawH.isFinite() && rawH > 0.0) maxOf(rawH, o, c) else maxOf(o, c)
+                    val rawL = lowArr?.optDouble(i, Double.NaN) ?: Double.NaN
+                    val l = if (!rawL.isNaN() && rawL.isFinite() && rawL > 0.0) minOf(rawL, o, c) else minOf(o, c)
+                    val t = tsArr?.optLong(i, 0L) ?: 0L
+
+                    values.put(c)
+                    timestamps.put(t)
+                    candles.put(JSONObject().apply {
+                        put("t", t)
+                        put("o", o)
+                        put("h", h)
+                        put("l", l)
+                        put("c", c)
+                    })
                 }
 
                 val out = JSONObject().apply {
@@ -360,6 +385,8 @@ class LiveMarketApi(context: Context) {
                     put("tf", tf)
                     put("currency", res.optJSONObject("meta")?.optString("currency", "EUR") ?: "EUR")
                     put("values", values)
+                    put("timestamps", timestamps)
+                    put("candles", candles)
                 }.toString()
                 chartCache[key] = Pair(System.currentTimeMillis(), out)
                 return out

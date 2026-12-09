@@ -610,8 +610,67 @@ tbody tr:hover { background: var(--surface-subtle); }
 }
 
 @media (max-width: 640px) {
-  .container { padding: 12px; }
+  .container { padding: 12px 12px 54px; }
   .markets-grid { grid-template-columns: 1fr; }
   .hm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-val { font-size: 17px; }
 }
+
+/* Swipe Navigation Toast & Indicator */
+.swipe-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(10px);
+  z-index: 60;
+  background: var(--fg);
+  color: var(--bg);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.swipe-toast.show {
+  opacity: 0.94;
+  transform: translateX(-50%) translateY(0);
+}
+
+.swipe-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.swipe-dots {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.swipe-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--border);
+  transition: width 0.18s ease, background 0.18s ease;
+}
+.swipe-dot.active {
+  width: 16px;
+  background: var(--primary);
+}
+
+.tf-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+.tf-strip::-webkit-scrollbar { display: none; }
+

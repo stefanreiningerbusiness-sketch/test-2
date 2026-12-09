@@ -1,11 +1,36 @@
-import { FX_PER_EUR, CURR_SYMBOL, buildMarketDataset } from './data/eu-markets.js';
+import { FX_PER_EUR, CURR_SYMBOL, buildMarketDataset, generateSeries } from './data/eu-markets.js';
 
 const { markets: MARKETS, allStocks: ALL_STOCKS, marketByCode: MARKET_BY_CODE, stockById: STOCK_BY_ID } = buildMarketDataset();
 const liveFx = { ...FX_PER_EUR };
 
-const STORAGE_KEY = 'euroboerse27_repo_v3';
+// Ensure extra timeframes (15m, 3M, 5Y) & OHLC cache maps exist on every market & stock
+MARKETS.forEach((m, idx) => {
+  m.history['15m'] = generateSeries(m.indexValue, m.changePct * 0.85, 36, m.seed + 15);
+  m.history['3M'] = generateSeries(m.indexValue, m.ytdPct * 0.55, 42, m.seed + 30);
+  m.history['5Y'] = generateSeries(m.indexValue, m.ytdPct * 2.4 + 12, 48, m.seed + 50);
+  m.candles = {};
+  m.stocks.forEach((st, sIdx) => {
+    st.historyByTf = {
+      '15m': generateSeries(st.p, st.c * 0.9, 32, m.seed + sIdx * 131 + 15),
+      '1D': generateSeries(st.p, st.c, 26, m.seed + sIdx * 131 + 1),
+      '1W': generateSeries(st.p, st.c * 1.8, 28, m.seed + sIdx * 131 + 2),
+      '1M': st.history,
+      '3M': generateSeries(st.p, st.c * 3.2 + (sIdx - 2) * 3, 36, m.seed + sIdx * 131 + 3),
+      '1Y': generateSeries(st.p, st.c * 5.0 + (sIdx - 2) * 6, 44, m.seed + sIdx * 131 + 5)
+    };
+    st.candles = {};
+  });
+});
+
+const STORAGE_KEY = 'euroboerse27_repo_v4';
 let saved = null;
 try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch {}
+
+const TAB_ORDER = ['markets', 'heatmap', 'screener', 'compare', 'portfolio'];
+const TAB_TITLES = {
+  de: { markets: '27 EU-Märkte', heatmap: 'EU-Heatmap', screener: 'Aktien-Screener', compare: 'Index-Vergleich', portfolio: 'Watchlist & Depot' },
+  en: { markets: '27 EU Markets', heatmap: 'EU Heatmap', screener: 'Stock Screener', compare: 'Index Compare', portfolio: 'Watchlist & Portfolio' }
+};
 
 const state = {
   lang: saved?.lang || 'de',
@@ -24,8 +49,11 @@ const state = {
   marketSort: 'mcap_desc',
   marketViewMode: 'cards',
   selectedMarketCode: 'HU',
-  detailTf: '1M',
+  detailTf: '15m',
+  detailChartType: 'candle', // 'line' | 'candle'
   showSma: true,
+  modalTf: '15m',
+  modalChartType: 'candle',
   heatmapMetric: 'day',
   screenerSearch: '',
   screenerCountry: 'all',
@@ -92,7 +120,31 @@ function fmtMcapBn(bnEur) {
   return `€${fmtNum(bnEur * 1000, 0)} Mio.`;
 }
 
-// Improvement 1: Live CET/CEST Exchange Open/Closed Calculator
+function fmtCandleTime(unixSec, tf) {
+  if (!unixSec) return '';
+  const d = new Date(unixSec * 1000);
+  const loc = state.lang === 'de' ? 'de-DE' : 'en-US';
+  if (tf === '15m' || tf === '1D' || tf === '1W') {
+    return d.toLocaleString(loc, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString(loc, { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
+function buildCandlesFromSeries(series, tf = '15m') {
+  if (!Array.isArray(series) || !series.length) return [];
+  const stepSec = tf === '15m' || tf === '1D' ? 900 : tf === '1W' ? 3600 : 86400;
+  const nowSec = Math.floor(Date.now() / 1000);
+  return series.map((c, i) => {
+    const o = i === 0 ? c * (1 - 0.0015) : series[i - 1];
+    const bodyMax = Math.max(o, c);
+    const bodyMin = Math.min(o, c);
+    const wickPad = Math.max(Math.abs(c - o) * 0.42, c * 0.0016);
+    const t = nowSec - (series.length - 1 - i) * stepSec;
+    return { t, o, h: bodyMax + wickPad, l: Math.max(0.01, bodyMin - wickPad), c };
+  });
+}
+
+// Live CET/CEST Exchange Open/Closed Calculator
 function isExchangeOpen(hoursStr) {
   try {
     const now = new Date();
@@ -127,7 +179,7 @@ function openBadgeHtml(hoursStr) {
   return `<span class="tag" title="${hoursStr}">${state.lang === 'de' ? '○ Zu' : '○ Closed'}</span>`;
 }
 
-// Improvement 2: Technical Indicators (SMA & RSI-14)
+// Technical Indicators (SMA & RSI-14)
 function calcSma(series, period = 5) {
   return series.map((_, i) => {
     const start = Math.max(0, i - period + 1);
@@ -150,7 +202,7 @@ function calcRsi(series, period = 14) {
   return 100 - (100 / (1 + rs));
 }
 
-// Improvement 4: Price Alerts Engine
+// Price Alerts Engine
 function checkAlerts() {
   const triggered = [];
   state.alerts.forEach(a => {
@@ -191,8 +243,25 @@ function getChartPalette() {
   return ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5', '--chart-6'].map(cssVar);
 }
 
+// Swipe toast notification
+let toastTimer = null;
+function showSwipeToast(text) {
+  const el = document.getElementById('swipeToast');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1100);
+}
+
+function renderSwipeDots() {
+  const el = document.getElementById('swipeDots');
+  if (!el) return;
+  el.innerHTML = TAB_ORDER.map(tab => `<span class="swipe-dot ${tab === state.activeTab ? 'active' : ''}"></span>`).join('');
+}
+
 // =========================================================================
-// LIVE BACKEND INTEGRATION (/api/live & /api/chart)
+// LIVE BACKEND INTEGRATION (/api/live & /api/chart with OHLC Candles)
 // =========================================================================
 const loadedCharts = new Set();
 
@@ -235,6 +304,7 @@ async function fetchLiveData(forceRefresh = false) {
       st.liveUpdatedAt = upd.updatedAt;
       if (Array.isArray(upd.series1M) && upd.series1M.length >= 4) {
         st.history = upd.series1M;
+        st.historyByTf['1M'] = upd.series1M;
       }
     }
 
@@ -266,19 +336,21 @@ async function fetchLiveData(forceRefresh = false) {
 async function fetchMarketChartIfLive(code, tf) {
   const m = MARKET_BY_CODE[code];
   if (!m || !m.yahooIndex || !state.liveConnected) return;
-  const key = `${code}:${tf}`;
+  const key = `M:${code}:${tf}`;
   if (loadedCharts.has(key)) return;
   try {
     const res = await fetch(`/api/chart?symbol=${encodeURIComponent(m.yahooIndex)}&tf=${encodeURIComponent(tf)}`);
     if (!res.ok) return;
     const data = await res.json();
     if (Array.isArray(data.values) && data.values.length >= 3) {
-      if (m.indexMode === 'etf_proxy' && m.code !== 'RO') {
-        const last = data.values[data.values.length - 1];
-        const scale = last > 0 ? m.indexValue / last : 1;
-        m.history[tf] = data.values.map(v => v * scale);
-      } else {
-        m.history[tf] = data.values;
+      const last = data.values[data.values.length - 1];
+      const scale = (m.indexMode === 'etf_proxy' && m.code !== 'RO' && last > 0) ? (m.indexValue / last) : 1;
+      m.history[tf] = scale === 1 ? data.values : data.values.map(v => v * scale);
+      if (Array.isArray(data.candles) && data.candles.length >= 3) {
+        const sliced = tf === '15m' ? data.candles.slice(-48) : data.candles;
+        m.candles[tf] = scale === 1 ? sliced : sliced.map(cd => ({
+          t: cd.t, o: cd.o * scale, h: cd.h * scale, l: cd.l * scale, c: cd.c * scale
+        }));
       }
       loadedCharts.add(key);
       if (state.activeTab === 'markets' && state.selectedMarketCode === code && state.detailTf === tf) {
@@ -291,8 +363,35 @@ async function fetchMarketChartIfLive(code, tf) {
   } catch {}
 }
 
+async function fetchStockChartIfLive(stockId, tf) {
+  const st = STOCK_BY_ID[stockId];
+  if (!st || !st.y || !state.liveConnected) return;
+  const key = `S:${stockId}:${tf}`;
+  if (loadedCharts.has(key)) return;
+  try {
+    const res = await fetch(`/api/chart?symbol=${encodeURIComponent(st.y)}&tf=${encodeURIComponent(tf)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.values) && data.values.length >= 3) {
+      const last = data.values[data.values.length - 1];
+      const scale = (st.yCurr && st.yCurr !== st.currency && last > 0) ? (st.p / last) : 1;
+      st.historyByTf[tf] = scale === 1 ? data.values : data.values.map(v => v * scale);
+      if (Array.isArray(data.candles) && data.candles.length >= 3) {
+        const sliced = tf === '15m' ? data.candles.slice(-48) : data.candles;
+        st.candles[tf] = scale === 1 ? sliced : sliced.map(cd => ({
+          t: cd.t, o: cd.o * scale, h: cd.h * scale, l: cd.l * scale, c: cd.c * scale
+        }));
+      }
+      loadedCharts.add(key);
+      if (state.modalStockId === stockId && state.modalTf === tf) {
+        renderModalChart();
+      }
+    }
+  } catch {}
+}
+
 // =========================================================================
-// CHARTS
+// CHARTS (Sparkline, Line Chart, 15m Candlestick Chart, Compare Chart)
 // =========================================================================
 function drawSparkline(canvas, data, positive) {
   const dpr = window.devicePixelRatio || 1;
@@ -316,10 +415,28 @@ function drawSparkline(canvas, data, positive) {
   ctx.stroke();
 }
 
+function attachPointerScrub(canvas, padL, plotW, count, onMove, onLeave) {
+  const handleX = (clientX) => {
+    const r = canvas.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - r.left - padL) / plotW));
+    const idx = Math.round(ratio * (count - 1));
+    onMove(idx);
+  };
+  canvas.onmousemove = (e) => handleX(e.clientX);
+  canvas.onmouseleave = onLeave;
+  canvas.ontouchstart = (e) => {
+    if (e.touches.length === 1) handleX(e.touches[0].clientX);
+  };
+  canvas.ontouchmove = (e) => {
+    if (e.touches.length === 1) handleX(e.touches[0].clientX);
+  };
+  canvas.ontouchend = onLeave;
+}
+
 function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
+  if (!rect.width || !rect.height || !data.length) return;
   canvas.width = Math.round(rect.width * dpr);
   canvas.height = Math.round(rect.height * dpr);
   const ctx = canvas.getContext('2d');
@@ -355,7 +472,7 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
 
     ctx.beginPath();
     data.forEach((v, i) => {
-      const x = padL + (i / (data.length - 1)) * plotW;
+      const x = padL + (i / Math.max(1, data.length - 1)) * plotW;
       const y = padT + plotH - ((v - min) / span) * plotH;
       i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
     });
@@ -369,7 +486,7 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
 
     ctx.beginPath();
     data.forEach((v, i) => {
-      const x = padL + (i / (data.length - 1)) * plotW;
+      const x = padL + (i / Math.max(1, data.length - 1)) * plotW;
       const y = padT + plotH - ((v - min) / span) * plotH;
       i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
     });
@@ -377,11 +494,10 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Optional SMA overlay line
     if (Array.isArray(smaSeries) && smaSeries.length === data.length) {
       ctx.beginPath();
       smaSeries.forEach((v, i) => {
-        const x = padL + (i / (smaSeries.length - 1)) * plotW;
+        const x = padL + (i / Math.max(1, smaSeries.length - 1)) * plotW;
         const y = padT + plotH - ((v - min) / span) * plotH;
         i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
       });
@@ -393,7 +509,7 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
     }
 
     if (hoverIdx >= 0 && hoverIdx < data.length) {
-      const x = padL + (hoverIdx / (data.length - 1)) * plotW;
+      const x = padL + (hoverIdx / Math.max(1, data.length - 1)) * plotW;
       const y = padT + plotH - ((data[hoverIdx] - min) / span) * plotH;
       ctx.beginPath();
       ctx.moveTo(x, padT);
@@ -411,22 +527,138 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
   }
 
   render();
-  canvas.onmousemove = (e) => {
-    const r = canvas.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left - padL) / plotW));
-    const idx = Math.round(ratio * (data.length - 1));
-    render(idx);
-    if (tooltipEl) {
-      const chg = ((data[idx] - data[0]) / data[0]) * 100;
-      const smaTxt = smaSeries ? ` · SMA ${fmtIndex(smaSeries[idx])}` : '';
-      tooltipEl.textContent = `${label}: ${fmtIndex(data[idx])} (${fmtPct(chg)})${smaTxt}`;
-      tooltipEl.classList.remove('hidden');
+  attachPointerScrub(
+    canvas, padL, plotW, data.length,
+    (idx) => {
+      render(idx);
+      if (tooltipEl) {
+        const chg = ((data[idx] - data[0]) / data[0]) * 100;
+        const smaTxt = smaSeries ? ` · SMA ${fmtIndex(smaSeries[idx])}` : '';
+        tooltipEl.textContent = `${label}: ${fmtIndex(data[idx])} (${fmtPct(chg)})${smaTxt}`;
+        tooltipEl.classList.remove('hidden');
+      }
+    },
+    () => {
+      render(-1);
+      if (tooltipEl) tooltipEl.classList.add('hidden');
     }
-  };
-  canvas.onmouseleave = () => {
-    render(-1);
-    if (tooltipEl) tooltipEl.classList.add('hidden');
-  };
+  );
+}
+
+// Japanese Candlestick Chart Renderer (15m + all timeframes)
+function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null) {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height || !candles.length) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width, h = rect.height;
+  const padL = 8, padR = 54, padT = 10, padB = 20;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+
+  const min = Math.min(...candles.map(c => c.l));
+  const max = Math.max(...candles.map(c => c.h));
+  const span = max - min || 1;
+  const upColor = cssVar('--success') || '#16a34a';
+  const downColor = cssVar('--error') || '#dc2626';
+  const smaColor = cssVar('--warning') || '#d97706';
+  const borderColor = cssVar('--border');
+  const mutedColor = cssVar('--muted');
+
+  const step = plotW / Math.max(1, candles.length);
+  const bodyW = Math.max(2.5, Math.min(10, step * 0.64));
+  const yOf = (val) => padT + plotH - ((val - min) / span) * plotH;
+
+  function render(hoverIdx = -1) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = mutedColor;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    for (let g = 0; g <= 2; g++) {
+      const y = padT + (g / 2) * plotH;
+      const val = max - (g / 2) * span;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 0.7;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillText(fmtNum(val, val >= 1000 ? 0 : 1), padL + plotW + 6, y);
+    }
+
+    candles.forEach((cd, i) => {
+      const cx = padL + (i + 0.5) * step;
+      const isUp = cd.c >= cd.o;
+      const color = isUp ? upColor : downColor;
+
+      // Wick (High to Low)
+      ctx.beginPath();
+      ctx.moveTo(cx, yOf(cd.h));
+      ctx.lineTo(cx, yOf(cd.l));
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Body (Open to Close)
+      const topY = yOf(Math.max(cd.o, cd.c));
+      const botY = yOf(Math.min(cd.o, cd.c));
+      const bh = Math.max(1.6, botY - topY);
+      ctx.fillStyle = color;
+      ctx.fillRect(cx - bodyW / 2, topY, bodyW, bh);
+    });
+
+    if (Array.isArray(smaSeries) && smaSeries.length === candles.length) {
+      ctx.beginPath();
+      smaSeries.forEach((v, i) => {
+        const cx = padL + (i + 0.5) * step;
+        const y = yOf(v);
+        i === 0 ? ctx.moveTo(cx, y) : ctx.lineTo(cx, y);
+      });
+      ctx.strokeStyle = smaColor;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (hoverIdx >= 0 && hoverIdx < candles.length) {
+      const cx = padL + (hoverIdx + 0.5) * step;
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, padT + plotH);
+      ctx.strokeStyle = mutedColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  render();
+  attachPointerScrub(
+    canvas, padL, plotW, candles.length,
+    (idx) => {
+      render(idx);
+      if (tooltipEl) {
+        const cd = candles[idx];
+        const tsTxt = fmtCandleTime(cd.t, tf);
+        const dec = cd.c >= 1000 ? 0 : cd.c < 2 ? 3 : 2;
+        tooltipEl.textContent = `${tsTxt ? tsTxt + ' · ' : ''}O:${fmtNum(cd.o, dec)} H:${fmtNum(cd.h, dec)} L:${fmtNum(cd.l, dec)} C:${fmtNum(cd.c, dec)}`;
+        tooltipEl.classList.remove('hidden');
+      }
+    },
+    () => {
+      render(-1);
+      if (tooltipEl) tooltipEl.classList.add('hidden');
+    }
+  );
 }
 
 function drawCompareChart() {
@@ -489,7 +721,7 @@ function drawCompareChart() {
     seriesList.forEach(s => {
       ctx.beginPath();
       s.norm.forEach((v, i) => {
-        const x = padL + (i / (s.norm.length - 1)) * plotW;
+        const x = padL + (i / Math.max(1, s.norm.length - 1)) * plotW;
         const y = padT + plotH - ((v - min) / span) * plotH;
         i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
       });
@@ -501,7 +733,7 @@ function drawCompareChart() {
     if (hoverIdx >= 0) {
       const len = seriesList[0].norm.length;
       const idx = Math.min(len - 1, hoverIdx);
-      const x = padL + (idx / (len - 1)) * plotW;
+      const x = padL + (idx / Math.max(1, len - 1)) * plotW;
       ctx.beginPath();
       ctx.moveTo(x, padT);
       ctx.lineTo(x, padT + plotH);
@@ -522,25 +754,25 @@ function drawCompareChart() {
   }
 
   render();
-  canvas.onmousemove = (e) => {
-    const r = canvas.getBoundingClientRect();
-    const len = seriesList[0].norm.length;
-    const idx = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left - padL) / plotW)) * (len - 1));
-    render(idx);
-    tooltip.innerHTML = seriesList.map(s => {
-      const mappedIdx = Math.round((idx / Math.max(1, len - 1)) * (s.norm.length - 1));
-      const val = s.norm[mappedIdx];
-      return `<div style="display:flex;justify-content:space-between;gap:12px;" class="tabular">
-        <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.color};margin-right:5px;"></span>${s.market.flag} ${s.market.indexName}</span>
-        <strong class="${pctClass(val - 100)}">${fmtNum(val, 1)} (${fmtPct(val - 100)})</strong>
-      </div>`;
-    }).join('');
-    tooltip.classList.remove('hidden');
-  };
-  canvas.onmouseleave = () => {
-    render(-1);
-    tooltip.classList.add('hidden');
-  };
+  attachPointerScrub(
+    canvas, padL, plotW, seriesList[0].norm.length,
+    (idx) => {
+      render(idx);
+      tooltip.innerHTML = seriesList.map(s => {
+        const mappedIdx = Math.round((idx / Math.max(1, seriesList[0].norm.length - 1)) * (s.norm.length - 1));
+        const val = s.norm[mappedIdx];
+        return `<div style="display:flex;justify-content:space-between;gap:12px;" class="tabular">
+          <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.color};margin-right:5px;"></span>${s.market.flag} ${s.market.indexName}</span>
+          <strong class="${pctClass(val - 100)}">${fmtNum(val, 1)} (${fmtPct(val - 100)})</strong>
+        </div>`;
+      }).join('');
+      tooltip.classList.remove('hidden');
+    },
+    () => {
+      render(-1);
+      tooltip.classList.add('hidden');
+    }
+  );
 }
 
 // =========================================================================
@@ -554,8 +786,8 @@ function applyThemeAndControls() {
   document.getElementById('btnLangEN').classList.toggle('active', state.lang === 'en');
   document.getElementById('appTitle').textContent = state.lang === 'de' ? 'EuroBörse 27 — Alle EU-Aktienmärkte' : 'EuroBörse 27 — All EU Stock Markets';
   document.getElementById('appSubtitle').textContent = state.lang === 'de'
-    ? '27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE & Baltikum · Live-Marktdaten'
-    : '27 national EU exchanges incl. Hungary, Romania, CEE & Baltics · Live Market Data';
+    ? '27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE & Baltikum · 15m Kerzen & Live-Daten'
+    : '27 national EU exchanges incl. Hungary, Romania, CEE & Baltics · 15m Candles & Live Data';
 }
 
 function renderSummary() {
@@ -603,6 +835,18 @@ function getFilteredMarkets() {
     return b.mcapEurBn - a.mcapEurBn;
   });
   return list;
+}
+
+function stepSelectedMarket(delta) {
+  const list = getFilteredMarkets();
+  if (!list.length) return;
+  const idx = list.findIndex(m => m.code === state.selectedMarketCode);
+  const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+  state.selectedMarketCode = list[nextIdx].code;
+  renderMarketsList();
+  renderMarketDetail();
+  fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+  showSwipeToast(`${list[nextIdx].flag} ${countryName(list[nextIdx])} · ${list[nextIdx].indexName}`);
 }
 
 function renderMarketsList() {
@@ -683,24 +927,36 @@ function renderMarketsList() {
   });
 }
 
+const DETAIL_TFS = [
+  { id: '15m', label: '15m' },
+  { id: '1D', label: '1T' },
+  { id: '1W', label: '1W' },
+  { id: '1M', label: '1M' },
+  { id: '3M', label: '3M' },
+  { id: 'YTD', label: 'YTD' },
+  { id: '1Y', label: '1J' },
+  { id: '5Y', label: '5J' }
+];
+
 function renderMarketDetail() {
   const m = MARKET_BY_CODE[state.selectedMarketCode] || MARKETS[0];
   const pane = document.getElementById('marketDetailPane');
   const series = m.history[state.detailTf] || m.history['1M'];
-  const periodPct = ((series[series.length - 1] - series[0]) / series[0]) * 100;
+  const candles = (m.candles && m.candles[state.detailTf]) || buildCandlesFromSeries(series, state.detailTf);
+  const closeVals = candles.map(c => c.c);
+  const periodPct = closeVals.length >= 2 ? ((closeVals[closeVals.length - 1] - closeVals[0]) / closeVals[0]) * 100 : m.changePct;
   const fxNote = m.currency === 'EUR' ? 'Eurozone (EUR)' : `1 EUR = ${fmtNum(liveFx[m.currency], 2)} ${m.currency}`;
 
-  // Technical indicators (Improvement 2)
-  const rsi = calcRsi(series, 14);
+  const rsi = calcRsi(closeVals, 14);
   const rsiLabel = rsi >= 70 ? 'Überkauft' : rsi <= 30 ? 'Überverkauft' : 'Neutral';
   const rsiCls = rsi >= 70 ? 'neg' : rsi <= 30 ? 'pos' : 'muted';
-  const highVal = Math.max(...series);
-  const lowVal = Math.min(...series);
-  const smaSeries = state.showSma ? calcSma(series, 5) : null;
+  const highVal = Math.max(...candles.map(c => c.h));
+  const lowVal = Math.min(...candles.map(c => c.l));
+  const smaSeries = state.showSma ? calcSma(closeVals, 5) : null;
 
   pane.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
-      <div>
+    <div id="detailSwipeHeader" style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
+      <div style="min-width:0;">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           <span style="font-size:20px;">${m.flag}</span>
           <h2 style="margin:0;font-size:17px;">${countryName(m)}</h2>
@@ -710,7 +966,11 @@ function renderMarketDetail() {
         </div>
         <div class="muted" style="font-size:12px;margin-top:2px;">${m.exchange} · ${m.city}${m.sourceSymbol ? ` · Feed: ${m.sourceSymbol}` : ''}</div>
       </div>
-      <button id="btnAddToCompare" type="button" class="btn">+ Vergleichen</button>
+      <div style="display:flex;gap:4px;flex-shrink:0;">
+        <button id="btnPrevMarket" type="button" class="btn" title="Vorheriger Markt">‹</button>
+        <button id="btnNextMarket" type="button" class="btn" title="Nächster Markt">›</button>
+        <button id="btnAddToCompare" type="button" class="btn">+</button>
+      </div>
     </div>
 
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;">
@@ -722,18 +982,24 @@ function renderMarketDetail() {
         </div>
       </div>
       <div class="segmented">
-        ${['1D','1W','1M','YTD','1Y'].map(tf => `<button data-dtf="${tf}" class="dtf-btn ${state.detailTf === tf ? 'active' : ''}">${tf === '1D' ? '1T' : tf === '1Y' ? '1J' : tf}</button>`).join('')}
+        <button data-dtype="line" class="dtype-btn ${state.detailChartType === 'line' ? 'active' : ''}">Linie</button>
+        <button data-dtype="candle" class="dtype-btn ${state.detailChartType === 'candle' ? 'active' : ''}">Kerzen</button>
       </div>
     </div>
 
-    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;font-size:12px;">
-      <div class="tabular muted">
-        RSI-14: <strong class="${rsiCls}">${fmtNum(rsi, 0)} (${rsiLabel})</strong> · Hoch ${fmtIndex(highVal)} / Tief ${fmtIndex(lowVal)}
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
+      <div class="segmented tf-strip">
+        ${DETAIL_TFS.map(tf => `<button data-dtf="${tf.id}" class="dtf-btn ${state.detailTf === tf.id ? 'active' : ''}">${tf.label}</button>`).join('')}
       </div>
       <button id="btnToggleSma" type="button" class="pill ${state.showSma ? 'active' : ''}" style="padding:3px 8px;">SMA-5</button>
     </div>
 
-    <div class="chart-box">
+    <div class="tabular muted" style="font-size:11.5px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;">
+      <span>RSI-14: <strong class="${rsiCls}">${fmtNum(rsi, 0)} (${rsiLabel})</strong></span>
+      <span>Hoch ${fmtIndex(highVal)} / Tief ${fmtIndex(lowVal)} (${fmtPct(periodPct)})</span>
+    </div>
+
+    <div class="chart-box" style="height:210px;">
       <canvas id="detailChartCanvas"></canvas>
       <div id="detailChartTooltip" class="chart-tooltip hidden tabular"></div>
     </div>
@@ -772,6 +1038,8 @@ function renderMarketDetail() {
     </div>
   `;
 
+  document.getElementById('btnPrevMarket').onclick = () => stepSelectedMarket(-1);
+  document.getElementById('btnNextMarket').onclick = () => stepSelectedMarket(1);
   document.getElementById('btnAddToCompare').onclick = () => {
     if (!state.compareCodes.includes(m.code)) {
       if (state.compareCodes.length >= 6) state.compareCodes.shift();
@@ -783,16 +1051,42 @@ function renderMarketDetail() {
     state.showSma = !state.showSma;
     renderMarketDetail();
   };
+  pane.querySelectorAll('.dtype-btn').forEach(b => b.onclick = () => {
+    state.detailChartType = b.dataset.dtype;
+    renderMarketDetail();
+  });
   pane.querySelectorAll('.dtf-btn').forEach(b => b.onclick = () => {
     state.detailTf = b.dataset.dtf;
+    if (state.detailTf === '15m') state.detailChartType = 'candle';
     renderMarketDetail();
     fetchMarketChartIfLive(m.code, state.detailTf);
   });
   pane.querySelectorAll('[data-open-stock]').forEach(b => b.onclick = () => openStockModal(b.dataset.openStock));
   pane.querySelectorAll('[data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
 
+  // Swipe left/right on market detail header to switch between EU countries
+  const hdr = document.getElementById('detailSwipeHeader');
+  if (hdr) {
+    let sx = 0, sy = 0;
+    hdr.ontouchstart = (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; };
+    hdr.ontouchend = (e) => {
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        e.stopPropagation();
+        stepSelectedMarket(dx < 0 ? 1 : -1);
+      }
+    };
+  }
+
   requestAnimationFrame(() => {
-    drawDetailChart(document.getElementById('detailChartCanvas'), series, periodPct >= 0, document.getElementById('detailChartTooltip'), m.indexName, smaSeries);
+    const canvas = document.getElementById('detailChartCanvas');
+    const tip = document.getElementById('detailChartTooltip');
+    if (state.detailChartType === 'candle') {
+      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries);
+    } else {
+      drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries);
+    }
   });
 }
 
@@ -939,7 +1233,6 @@ function renderCompareView() {
   requestAnimationFrame(drawCompareChart);
 }
 
-// Improvement 5a: EU-7 Live FX Converter
 function renderFxConverter() {
   const amtEl = document.getElementById('fxAmount');
   const fromEl = document.getElementById('fxFrom');
@@ -959,7 +1252,6 @@ function renderFxConverter() {
   if (dateEl) dateEl.textContent = state.liveFxDate ? `EZB ${state.liveFxDate}` : 'EZB-Kurs';
 }
 
-// Improvement 5b: Portfolio CSV Export
 function exportPortfolioCsv() {
   const header = ['Ticker', 'Name', 'Land', 'Währung', 'Stück', 'Kurs_Lokal', 'Wert_EUR', 'Dividende_Pct', 'Jahresdividende_EUR'];
   const lines = [header.join(';')];
@@ -1015,7 +1307,6 @@ function renderPortfolioAndWatchlist() {
   pnlEl.textContent = `${pnlTotal >= 0 ? '+' : ''}€${fmtNum(pnlTotal, 2)} (${fmtPct(pnlPct)})`;
   pnlEl.className = `tabular ${pctClass(pnlTotal)}`;
 
-  // Improvement 3: Dividend income KPI
   const divEl = document.getElementById('portDivEur');
   if (divEl) {
     const weightedYield = totalEur > 0 ? (totalDivEur / totalEur) * 100 : 0;
@@ -1032,7 +1323,6 @@ function renderPortfolioAndWatchlist() {
     return `<span class="tabular"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${palette[idx % palette.length]};margin-right:4px;"></span>${m.flag} ${countryName(m)} (${m.currency}) ${fmtNum(totalEur > 0 ? (val / totalEur) * 100 : 0, 1)}%</span>`;
   }).join('');
 
-  // Render active price alerts list
   const alertsCountEl = document.getElementById('alertsSubCount');
   const alertsListEl = document.getElementById('alertsListContainer');
   if (alertsCountEl && alertsListEl) {
@@ -1091,8 +1381,31 @@ function renderPortfolioAndWatchlist() {
 }
 
 // =========================================================================
-// MODAL & INTERACTIONS
+// STOCK MODAL + 15m CANDLES & TIMEFRAMES
 // =========================================================================
+function renderModalChart() {
+  const st = STOCK_BY_ID[state.modalStockId];
+  if (!st) return;
+  document.querySelectorAll('.mtf-btn').forEach(b => b.classList.toggle('active', b.dataset.mtf === state.modalTf));
+  document.querySelectorAll('.mtype-btn').forEach(b => b.classList.toggle('active', b.dataset.mtype === state.modalChartType));
+
+  const series = (st.historyByTf && st.historyByTf[state.modalTf]) || st.history;
+  const candles = (st.candles && st.candles[state.modalTf]) || buildCandlesFromSeries(series, state.modalTf);
+  const closes = candles.map(c => c.c);
+  const sma = calcSma(closes, 5);
+  const canvas = document.getElementById('modalChartCanvas');
+  const tip = document.getElementById('modalChartTooltip');
+
+  requestAnimationFrame(() => {
+    if (state.modalChartType === 'candle') {
+      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma);
+    } else {
+      const chg = closes.length >= 2 ? closes[closes.length - 1] - closes[0] : st.c;
+      drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma);
+    }
+  });
+}
+
 function openStockModal(stockId) {
   const st = STOCK_BY_ID[stockId];
   if (!st) return;
@@ -1119,9 +1432,8 @@ function openStockModal(stockId) {
   document.getElementById('btnModalWatch').textContent = state.watchlist.includes(st.id) ? '★ Auf Watchlist' : '☆ Watchlist';
   document.getElementById('tradeModal').classList.remove('hidden');
 
-  requestAnimationFrame(() => {
-    drawDetailChart(document.getElementById('modalChartCanvas'), st.history, st.c >= 0, null, st.t, calcSma(st.history, 5));
-  });
+  renderModalChart();
+  fetchStockChartIfLive(stockId, state.modalTf);
 }
 
 function closeStockModal() {
@@ -1143,12 +1455,19 @@ function toggleWatchlist(stockId) {
   }
 }
 
-function switchTab(tab) {
+function switchTab(tab, fromSwipe = false) {
   state.activeTab = tab;
-  ['markets', 'heatmap', 'screener', 'compare', 'portfolio'].forEach(id => {
+  TAB_ORDER.forEach(id => {
     document.getElementById(`view-${id}`).classList.toggle('hidden', id !== tab);
   });
-  document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.nav-tab').forEach(b => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle('active', active);
+    if (active) b.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  });
+  renderSwipeDots();
+  if (fromSwipe) showSwipeToast(TAB_TITLES[state.lang][tab] || tab);
+
   if (tab === 'markets') { renderMarketsList(); renderMarketDetail(); }
   if (tab === 'heatmap') renderHeatmap();
   if (tab === 'screener') renderScreener();
@@ -1162,7 +1481,44 @@ function refreshAll() {
   switchTab(state.activeTab);
 }
 
-// Bindings
+// =========================================================================
+// GLOBAL HORIZONTAL SWIPE NAVIGATION (Wischfunktion)
+// =========================================================================
+(function initSwipeNavigation() {
+  let startX = 0, startY = 0, tracking = false;
+
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || state.modalStockId) { tracking = false; return; }
+    const target = e.target;
+    // Don't hijack swipes inside charts, scrollable tables, horizontal strips, or form inputs
+    if (target.closest('canvas, .table-wrap, .tf-strip, .nav-tabs, input, select, textarea, #detailSwipeHeader')) {
+      tracking = false;
+      return;
+    }
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    tracking = true;
+  }, { passive: true });
+
+  document.addEventListener('touchend', (e) => {
+    if (!tracking || !e.changedTouches.length) return;
+    tracking = false;
+    const dx = e.changedTouches[0].clientX - startX;
+    const dy = e.changedTouches[0].clientY - startY;
+    if (Math.abs(dx) < 58 || Math.abs(dx) < Math.abs(dy) * 1.45) return;
+
+    const curIdx = TAB_ORDER.indexOf(state.activeTab);
+    if (dx < 0 && curIdx < TAB_ORDER.length - 1) {
+      switchTab(TAB_ORDER[curIdx + 1], true);
+    } else if (dx > 0 && curIdx > 0) {
+      switchTab(TAB_ORDER[curIdx - 1], true);
+    }
+  }, { passive: true });
+})();
+
+// =========================================================================
+// EVENT BINDINGS
+// =========================================================================
 document.querySelectorAll('.nav-tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 document.getElementById('btnLiveRefresh').onclick = () => fetchLiveData(true);
 document.getElementById('btnCurrEUR').onclick = () => { state.currencyMode = 'EUR'; persist(); refreshAll(); };
@@ -1201,6 +1557,17 @@ document.querySelectorAll('.preset-btn').forEach(b => b.onclick = () => {
   };
   state.compareCodes = presets[b.dataset.preset] || ['DE', 'HU', 'RO'];
   renderCompareView();
+});
+
+document.querySelectorAll('.mtf-btn').forEach(b => b.onclick = () => {
+  state.modalTf = b.dataset.mtf;
+  if (state.modalTf === '15m') state.modalChartType = 'candle';
+  renderModalChart();
+  if (state.modalStockId) fetchStockChartIfLive(state.modalStockId, state.modalTf);
+});
+document.querySelectorAll('.mtype-btn').forEach(b => b.onclick = () => {
+  state.modalChartType = b.dataset.mtype;
+  renderModalChart();
 });
 
 document.getElementById('btnDismissAlerts').onclick = () => {
@@ -1259,6 +1626,7 @@ document.getElementById('btnResetPortfolio').onclick = () => {
 window.addEventListener('resize', () => {
   if (state.activeTab === 'markets') renderMarketDetail();
   if (state.activeTab === 'compare') drawCompareChart();
+  if (state.modalStockId) renderModalChart();
 });
 
 window.__euroboerseHandleBack = () => {

@@ -290,11 +290,14 @@ async function getLiveSnapshot(force = false) {
 }
 
 const RANGE_MAP = {
+  '15m': { range: '5d', interval: '15m' },
   '1D': { range: '1d', interval: '15m' },
   '1W': { range: '5d', interval: '1h' },
   '1M': { range: '1mo', interval: '1d' },
+  '3M': { range: '3mo', interval: '1d' },
   'YTD': { range: 'ytd', interval: '1d' },
-  '1Y': { range: '1y', interval: '1wk' }
+  '1Y': { range: '1y', interval: '1wk' },
+  '5Y': { range: '5y', interval: '1mo' }
 };
 
 async function getLiveChart(symbol, tf) {
@@ -304,19 +307,40 @@ async function getLiveChart(symbol, tf) {
   if (cached && Date.now() - cached.ts < CHART_TTL_MS) return cached.data;
 
   let lastErr = null;
-  for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
+  for (const host of ['query2.finance.yahoo.com', 'query1.finance.yahoo.com']) {
     try {
       const url = `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}?range=${cfg.range}&interval=${cfg.interval}`;
-      const json = await fetchJson(url, 6000);
+      const json = await fetchJson(url, 7000);
       const res = json?.chart?.result?.[0];
-      const closes = (res?.indicators?.quote?.[0]?.close || []).filter(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
-      const timestamps = res?.timestamp || [];
+      const q = res?.indicators?.quote?.[0] || {};
+      const ts = res?.timestamp || [];
+      const opens = q.open || [];
+      const highs = q.high || [];
+      const lows = q.low || [];
+      const closes = q.close || [];
+
+      const candles = [];
+      const values = [];
+      const timestamps = [];
+      for (let i = 0; i < closes.length; i++) {
+        const c = closes[i];
+        if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
+        const o = typeof opens[i] === 'number' && Number.isFinite(opens[i]) && opens[i] > 0 ? opens[i] : c;
+        const h = typeof highs[i] === 'number' && Number.isFinite(highs[i]) && highs[i] > 0 ? Math.max(highs[i], o, c) : Math.max(o, c);
+        const l = typeof lows[i] === 'number' && Number.isFinite(lows[i]) && lows[i] > 0 ? Math.min(lows[i], o, c) : Math.min(o, c);
+        const t = ts[i] || 0;
+        candles.push({ t, o, h, l, c });
+        values.push(c);
+        timestamps.push(t);
+      }
+
       const data = {
         symbol,
         tf,
         currency: res?.meta?.currency || 'EUR',
-        values: closes,
-        timestamps: timestamps.slice(-closes.length)
+        values,
+        timestamps,
+        candles
       };
       chartCache.set(key, { ts: Date.now(), data });
       return data;
