@@ -711,4 +711,69 @@ tbody tr:hover { background: var(--surface-subtle); }
   color: #ffffff;
 }
 
+.ema50-pill.active {
+  background: #9333ea;
+  color: #ffffff;
+}
+
+.macd-pill.active {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.modal-card-pro {
+  max-width: 520px;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.macd-box {
+  position: relative;
+  width: 100%;
+  height: 78px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+}
+
+.macd-box canvas {
+  width: 100%;
+  height: 58px;
+  display: block;
+}
+
+.range-track {
+  position: relative;
+  height: 6px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--error) 45%, var(--surface-subtle)), var(--surface-subtle) 50%, color-mix(in srgb, var(--success) 45%, var(--surface-subtle)));
+  margin-top: 5px;
+}
+
+.range-dot {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid var(--surface);
+  transform: translate(-50%, -50%);
+  box-shadow: var(--shadow-sm);
+}
+
+.tv-gauge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tv-gauge-svg {
+  width: 78px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+
 

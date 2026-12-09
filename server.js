@@ -316,6 +316,7 @@ async function getLiveChart(symbol, tf) {
       const highs = q.high || [];
       const lows = q.low || [];
       const closes = q.close || [];
+      const volumes = q.volume || [];
 
       const allCandles = [];
       const allValues = [];
@@ -326,8 +327,9 @@ async function getLiveChart(symbol, tf) {
         const o = typeof opens[i] === 'number' && Number.isFinite(opens[i]) && opens[i] > 0 ? opens[i] : c;
         const h = typeof highs[i] === 'number' && Number.isFinite(highs[i]) && highs[i] > 0 ? Math.max(highs[i], o, c) : Math.max(o, c);
         const l = typeof lows[i] === 'number' && Number.isFinite(lows[i]) && lows[i] > 0 ? Math.min(lows[i], o, c) : Math.min(o, c);
+        const v = typeof volumes[i] === 'number' && Number.isFinite(volumes[i]) && volumes[i] >= 0 ? volumes[i] : 0;
         const t = ts[i] || 0;
-        allCandles.push({ t, o, h, l, c });
+        allCandles.push({ t, o, h, l, c, v });
         allValues.push(c);
         allTs.push(t);
       }

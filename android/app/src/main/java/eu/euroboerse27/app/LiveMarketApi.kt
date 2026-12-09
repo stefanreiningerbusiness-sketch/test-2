@@ -441,6 +441,7 @@ class LiveMarketApi(context: Context) {
                 val openArr = q.optJSONArray("open")
                 val highArr = q.optJSONArray("high")
                 val lowArr = q.optJSONArray("low")
+                val volArr = q.optJSONArray("volume")
                 val tsArr = res.optJSONArray("timestamp")
 
                 val allValues = mutableListOf<Double>()
@@ -455,12 +456,13 @@ class LiveMarketApi(context: Context) {
                     val h = if (!rawH.isNaN() && rawH.isFinite() && rawH > 0.0) maxOf(rawH, o, c) else maxOf(o, c)
                     val rawL = lowArr?.optDouble(i, Double.NaN) ?: Double.NaN
                     val l = if (!rawL.isNaN() && rawL.isFinite() && rawL > 0.0) minOf(rawL, o, c) else minOf(o, c)
+                    val v = (volArr?.optLong(i, 0L) ?: 0L).coerceAtLeast(0L)
                     val t = tsArr?.optLong(i, 0L) ?: 0L
 
                     allValues.add(c)
                     allTs.add(t)
                     allCandles.add(JSONObject().apply {
-                        put("t", t); put("o", o); put("h", h); put("l", l); put("c", c)
+                        put("t", t); put("o", o); put("h", h); put("l", l); put("c", c); put("v", v)
                     })
                 }
 
