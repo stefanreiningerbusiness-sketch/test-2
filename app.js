@@ -1322,16 +1322,193 @@ function renderHeatmap() {
   });
 }
 
+let screenerAllLiveRunning = false;
+let screenerSearchTimer = null;
+let screenerRemoteResults = [];
+let screenerRemoteQuery = '';
+
+function updateScreenerLiveBadge() {
+  const badge = document.getElementById('screenerLiveBadge');
+  if (!badge) return;
+  const liveCnt = ALL_STOCKS.filter(s => s.liveStatus === 'live').length;
+  badge.textContent = `● Live: ${liveCnt}/${ALL_STOCKS.length}`;
+  badge.style.color = liveCnt > 200 ? 'var(--success)' : 'var(--muted)';
+}
+
+async function loadAllScreenerMarketsLive(force = false) {
+  if (!state.liveConnected || screenerAllLiveRunning) return;
+  const pending = MARKETS.filter(m => force || !loadedMarketConstituents.has(m.code));
+  if (!pending.length) {
+    updateScreenerLiveBadge();
+    return;
+  }
+  screenerAllLiveRunning = true;
+  const btn = document.getElementById('btnScreenerLoadAllLive');
+  if (btn) btn.textContent = '⏳ Lade alle 27 Börsen…';
+  try {
+    for (let i = 0; i < pending.length; i += 2) {
+      const pair = pending.slice(i, i + 2);
+      await Promise.all(pair.map(m => fetchMarketConstituentsIfLive(m.code, force)));
+      updateScreenerLiveBadge();
+      if (btn) btn.textContent = `⏳ ${Math.min(MARKETS.length, loadedMarketConstituents.size)}/27 Börsen…`;
+    }
+  } finally {
+    screenerAllLiveRunning = false;
+    updateScreenerLiveBadge();
+    if (btn) btn.textContent = '⚡ Alle Live aktualisieren';
+    if (state.activeTab === 'screener') renderScreener();
+  }
+}
+
+function registerRemoteStock(item) {
+  const m = MARKET_BY_CODE[item.countryCode] || MARKET_BY_CODE['DE'];
+  const id = `${m.code}:${item.ticker}`;
+  if (STOCK_BY_ID[id]) {
+    STOCK_BY_ID[id].p = item.p;
+    STOCK_BY_ID[id].c = item.c;
+    STOCK_BY_ID[id].liveStatus = 'live';
+    STOCK_BY_ID[id].sourceSymbol = item.symbol;
+    return STOCK_BY_ID[id];
+  }
+  const baseSeries = Array.isArray(item.series1M) && item.series1M.length >= 4
+    ? item.series1M
+    : Array.from({ length: 24 }, () => item.p);
+  const st = {
+    id,
+    t: item.ticker,
+    y: item.symbol,
+    n: item.name,
+    s: item.sector || 'EU-Aktie',
+    p: item.p,
+    c: item.c,
+    m: 0.5,
+    pe: 14.0,
+    pb: 1.40,
+    d: 2.0,
+    marketCode: m.code,
+    currency: item.currency || m.currency,
+    liveStatus: 'live',
+    sourceSymbol: item.symbol,
+    liveUpdatedAt: new Date().toISOString(),
+    basePrice: item.p / (1 + item.c / 100),
+    dailyBaseline260: baseSeries,
+    history: baseSeries,
+    historyByTf: { '15m': baseSeries, '1D': baseSeries, '1W': baseSeries, '1M': baseSeries, '3M': baseSeries, '1Y': baseSeries },
+    candles: {},
+    sma180: {}
+  };
+  STOCK_BY_ID[id] = st;
+  ALL_STOCKS.push(st);
+  const stockBadge = document.getElementById('badgeStockTotal');
+  if (stockBadge) stockBadge.textContent = String(ALL_STOCKS.length);
+  return st;
+}
+
+function renderScreenerRemoteBox() {
+  const box = document.getElementById('screenerRemoteBox');
+  const listEl = document.getElementById('screenerRemoteList');
+  const titleEl = document.getElementById('screenerRemoteTitle');
+  if (!box || !listEl) return;
+
+  const q = state.screenerSearch.trim();
+  if (q.length < 2 || !screenerRemoteResults.length) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  // Filter out symbols already matched by exact yahoo symbol in ALL_STOCKS
+  const existingSyms = new Set(ALL_STOCKS.map(s => (s.y || '').toUpperCase()));
+  const extras = screenerRemoteResults.filter(r => !existingSyms.has(r.symbol.toUpperCase()));
+  if (!extras.length) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  box.classList.remove('hidden');
+  if (titleEl) titleEl.textContent = `Weitere Live-EU-Aktien für „${screenerRemoteQuery}“ (${extras.length})`;
+  listEl.innerHTML = extras.map((r, idx) => {
+    const m = MARKET_BY_CODE[r.countryCode] || MARKET_BY_CODE['DE'];
+    return `
+      <button type="button" data-remote-idx="${idx}" class="market-card" style="padding:9px 10px;gap:4px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;">
+          <strong style="font-size:13px;">${m.flag} ${r.ticker} <span class="tag" style="color:var(--success);">● LIVE</span></strong>
+          <strong class="tabular" style="font-size:13px;">${fmtPrice(r.p, r.currency)}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:11.5px;">
+          <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${r.name} · ${r.exchange}</span>
+          <span class="tabular ${pctClass(r.c)}" style="font-weight:600;flex-shrink:0;">${fmtPct(r.c)}</span>
+        </div>
+      </button>`;
+  }).join('');
+
+  listEl.querySelectorAll('[data-remote-idx]').forEach(b => {
+    b.onclick = () => {
+      const item = extras[Number(b.dataset.remoteIdx)];
+      if (!item) return;
+      const st = registerRemoteStock(item);
+      renderScreener();
+      openStockModal(st.id);
+    };
+  });
+}
+
+function triggerRemoteEuSearch(query) {
+  clearTimeout(screenerSearchTimer);
+  const clean = query.trim();
+  if (clean.length < 2 || !state.liveConnected) {
+    screenerRemoteResults = [];
+    renderScreenerRemoteBox();
+    return;
+  }
+  screenerSearchTimer = setTimeout(async () => {
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(clean)}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (state.screenerSearch.trim() !== clean) return;
+      screenerRemoteQuery = clean;
+      screenerRemoteResults = Array.isArray(data.results) ? data.results : [];
+      renderScreenerRemoteBox();
+    } catch {}
+  }, 320);
+}
+
+function renderScreenerIndexChips() {
+  const wrap = document.getElementById('screenerIndexChips');
+  if (!wrap) return;
+  const ordered = [
+    ...MARKETS.filter(m => ['AT', 'DE', 'FR', 'HU', 'RO', 'PL', 'NL', 'IT', 'ES', 'SE', 'DK', 'BE', 'FI', 'IE', 'PT', 'GR', 'CZ', 'HR', 'SI', 'BG', 'EE', 'LT', 'LV', 'LU', 'CY', 'MT', 'SK'].includes(m.code))
+  ];
+  // Put AT, DE, HU, RO, FR, PL first for quick access, then all remaining EU-27 indices
+  const priority = ['AT', 'DE', 'HU', 'RO', 'FR', 'PL', 'IT', 'ES', 'NL', 'SE', 'DK', 'BE', 'FI', 'IE', 'PT', 'GR', 'CZ', 'HR', 'SI', 'BG', 'EE', 'LT', 'LV', 'LU', 'CY', 'MT', 'SK'];
+  ordered.sort((a, b) => priority.indexOf(a.code) - priority.indexOf(b.code));
+
+  wrap.innerHTML = `<button type="button" data-schip="all" class="pill ${state.screenerCountry === 'all' ? 'active' : ''}" style="flex-shrink:0;">Alle EU (${ALL_STOCKS.length})</button>` +
+    ordered.map(m => `<button type="button" data-schip="${m.code}" class="pill ${state.screenerCountry === m.code ? 'active' : ''}" style="flex-shrink:0;">${m.flag} ${m.indexName.split(' ')[0]} (${m.stocks.length})</button>`).join('');
+
+  wrap.querySelectorAll('[data-schip]').forEach(b => {
+    b.onclick = () => {
+      state.screenerCountry = b.dataset.schip;
+      const cSel = document.getElementById('screenerCountry');
+      if (cSel) cSel.value = state.screenerCountry;
+      renderScreener();
+      if (state.screenerCountry !== 'all') fetchMarketConstituentsIfLive(state.screenerCountry);
+    };
+  });
+}
+
 function initScreenerDropdowns() {
   const cSel = document.getElementById('screenerCountry');
   const sSel = document.getElementById('screenerSector');
-  cSel.innerHTML = `<option value="all">Alle 27 EU-Länder</option>` +
+  cSel.innerHTML = `<option value="all">Alle 27 EU-Länder (${ALL_STOCKS.length})</option>` +
     [...MARKETS].sort((a, b) => a.nameDE.localeCompare(b.nameDE)).map(m => `<option value="${m.code}">${m.flag} ${m.nameDE} (${m.indexName} · ${m.stocks.length})</option>`).join('');
   sSel.innerHTML = `<option value="all">Alle Sektoren</option>` +
     [...new Set(ALL_STOCKS.map(s => s.s))].sort().map(s => `<option value="${s}">${s}</option>`).join('');
 }
 
 function renderScreener() {
+  renderScreenerIndexChips();
+  updateScreenerLiveBadge();
   const q = state.screenerSearch.trim().toLowerCase();
   const list = ALL_STOCKS.filter(st => {
     const m = MARKET_BY_CODE[st.marketCode];
@@ -1352,6 +1529,12 @@ function renderScreener() {
     if (state.screenerSort === 'pe_asc') return a.pe - b.pe;
     return b.m - a.m;
   });
+
+  // If user searched and matched local stocks aren't live yet, auto-load their markets live
+  if (q && state.liveConnected && list.length > 0 && list.length <= 45) {
+    const needCodes = [...new Set(list.filter(s => s.y && s.liveStatus !== 'live' && !loadedMarketConstituents.has(s.marketCode)).map(s => s.marketCode))].slice(0, 3);
+    needCodes.forEach(c => fetchMarketConstituentsIfLive(c));
+  }
 
   document.querySelectorAll('.stier-btn').forEach(b => b.classList.toggle('active', b.dataset.stier === state.screenerTier));
   document.getElementById('screenerCount').textContent = `${list.length} / ${ALL_STOCKS.length} Index-Aktien`;
@@ -1379,10 +1562,11 @@ function renderScreener() {
           <button type="button" data-open-stock="${st.id}" class="btn btn-subtle" style="padding:4px 8px;">Handeln</button>
         </td>
       </tr>`;
-  }).join('');
+  }).join('') || `<tr><td colspan="10" class="muted" style="text-align:center;padding:18px;">Kein Leitindex-Treffer für „${state.screenerSearch}“ — siehe Live-EU-Suche oben.</td></tr>`;
 
   document.querySelectorAll('#screenerTableBody [data-open-stock]').forEach(b => b.onclick = () => openStockModal(b.dataset.openStock));
   document.querySelectorAll('#screenerTableBody [data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
+  renderScreenerRemoteBox();
 }
 
 function renderCompareView() {
@@ -1681,7 +1865,10 @@ function switchTab(tab, fromSwipe = false) {
 
   if (tab === 'markets') { renderMarketsList(); renderMarketDetail(); }
   if (tab === 'heatmap') renderHeatmap();
-  if (tab === 'screener') renderScreener();
+  if (tab === 'screener') {
+    renderScreener();
+    loadAllScreenerMarketsLive(false);
+  }
   if (tab === 'compare') renderCompareView();
   if (tab === 'portfolio') renderPortfolioAndWatchlist();
 }
@@ -1752,7 +1939,12 @@ document.querySelectorAll('.curr-pill').forEach(b => b.onclick = () => { state.c
 document.getElementById('btnOnlyOpen').onclick = () => { state.onlyOpenFilter = !state.onlyOpenFilter; renderMarketsList(); };
 document.querySelectorAll('.hm-metric-btn').forEach(b => b.onclick = () => { state.heatmapMetric = b.dataset.hm; renderHeatmap(); });
 
-document.getElementById('stockSearch').oninput = (e) => { state.screenerSearch = e.target.value; renderScreener(); };
+document.getElementById('stockSearch').oninput = (e) => {
+  state.screenerSearch = e.target.value;
+  renderScreener();
+  triggerRemoteEuSearch(state.screenerSearch);
+};
+document.getElementById('btnScreenerLoadAllLive').onclick = () => loadAllScreenerMarketsLive(true);
 document.getElementById('screenerCountry').onchange = (e) => {
   state.screenerCountry = e.target.value;
   renderScreener();

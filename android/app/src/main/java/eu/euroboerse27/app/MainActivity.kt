@@ -66,6 +66,15 @@ class MainActivity : AppCompatActivity() {
                                 }
                                 return jsonResponse(json)
                             }
+                            "/api/search" -> {
+                                val q = uri.getQueryParameter("q") ?: ""
+                                val json = try {
+                                    liveApi.searchLiveEquities(q)
+                                } catch (_: Exception) {
+                                    """{"query":"","results":[]}"""
+                                }
+                                return jsonResponse(json)
+                            }
                             "/api/chart" -> {
                                 val sym = uri.getQueryParameter("symbol") ?: ""
                                 val tf = uri.getQueryParameter("tf") ?: "1M"

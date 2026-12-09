@@ -355,6 +355,75 @@ async function getLiveChart(symbol, tf) {
   throw lastErr || new Error('Chart unavailable');
 }
 
+const EU_SUFFIX_MAP = {
+  '.DE': ['DE', 'EUR'], '.F': ['DE', 'EUR'], '.HM': ['DE', 'EUR'], '.SG': ['DE', 'EUR'], '.MU': ['DE', 'EUR'],
+  '.VI': ['AT', 'EUR'], '.PA': ['FR', 'EUR'], '.AS': ['NL', 'EUR'], '.MI': ['IT', 'EUR'],
+  '.MC': ['ES', 'EUR'], '.ST': ['SE', 'SEK'], '.CO': ['DK', 'DKK'], '.BR': ['BE', 'EUR'],
+  '.HE': ['FI', 'EUR'], '.IR': ['IE', 'EUR'], '.WA': ['PL', 'PLN'], '.LS': ['PT', 'EUR'],
+  '.AT': ['GR', 'EUR'], '.PR': ['CZ', 'CZK'], '.BD': ['HU', 'HUF'], '.RO': ['RO', 'RON'],
+  '.TL': ['EE', 'EUR'], '.VS': ['LT', 'EUR'], '.RG': ['LV', 'EUR']
+};
+
+function suffixInfo(symbol) {
+  const dot = symbol.lastIndexOf('.');
+  if (dot < 0) return null;
+  return EU_SUFFIX_MAP[symbol.slice(dot).toUpperCase()] || null;
+}
+
+const searchCache = new Map();
+
+async function searchLiveEquities(query) {
+  const clean = query.trim().slice(0, 50);
+  if (clean.length < 2) return { query: clean, results: [] };
+  const key = clean.toLowerCase();
+  const cached = searchCache.get(key);
+  if (cached && Date.now() - cached.ts < 120_000) return cached.data;
+
+  let quotes = [];
+  for (const host of ['query2.finance.yahoo.com', 'query1.finance.yahoo.com']) {
+    try {
+      const url = `https://${host}/v1/finance/search?q=${encodeURIComponent(clean)}&quotesCount=14&newsCount=0`;
+      const json = await fetchJson(url, 6000);
+      if (Array.isArray(json?.quotes) && json.quotes.length) {
+        quotes = json.quotes;
+        break;
+      }
+    } catch {}
+  }
+
+  // Prioritize EU-listed equities/ETFs, deduplicate by symbol
+  const filtered = quotes
+    .filter(q => q && q.symbol && (q.quoteType === 'EQUITY' || q.quoteType === 'ETF'))
+    .map(q => ({ q, eu: suffixInfo(q.symbol) }))
+    .filter(x => x.eu !== null)
+    .slice(0, 8);
+
+  const syms = filtered.map(x => x.q.symbol);
+  const sparkMap = syms.length ? await fetchYahooSparkBatch(syms) : {};
+
+  const results = [];
+  for (const { q, eu } of filtered) {
+    const sp = sparkMap[q.symbol];
+    if (!sp) continue;
+    results.push({
+      symbol: q.symbol,
+      ticker: q.symbol.split('.')[0],
+      name: q.shortname || q.longname || q.symbol,
+      exchange: q.exchDisp || q.exchange || '',
+      sector: q.sectorDisp || q.sector || 'EU-Aktie',
+      countryCode: eu[0],
+      currency: eu[1],
+      p: sp.price,
+      c: sp.changePct,
+      series1M: sp.series1M || null
+    });
+  }
+
+  const data = { query: clean, results };
+  searchCache.set(key, { ts: Date.now(), data });
+  return data;
+}
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
@@ -379,6 +448,12 @@ const server = http.createServer(async (req, res) => {
       if (!/^[A-Z]{2}$/.test(code)) return sendJson(res, 400, { error: 'Invalid market code' });
       const data = await getMarketConstituentsLive(code);
       if (!data) return sendJson(res, 404, { error: 'Unknown market' });
+      return sendJson(res, 200, data);
+    }
+
+    if (urlObj.pathname === '/api/search') {
+      const q = urlObj.searchParams.get('q') || '';
+      const data = await searchLiveEquities(q);
       return sendJson(res, 200, data);
     }
 

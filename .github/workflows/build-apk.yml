@@ -35,14 +35,17 @@ jobs:
 
       - name: Rename APK artifact
         run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk dist/EuroBoerse27-android.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/EuroBoerse27-v${VER}.apk"
+          echo "APP_VER=${VER}" >> "$GITHUB_ENV"
 
       - name: Upload APK as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
           name: EuroBoerse27-android-apk
-          path: dist/EuroBoerse27-android.apk
+          path: dist/EuroBoerse27-*.apk
 
       - name: Publish APK to GitHub Release (latest)
         uses: softprops/action-gh-release@v2
@@ -50,9 +53,11 @@ jobs:
           tag_name: latest-apk
           name: EuroBörse 27 — Android APK (Live EU-27)
           body: |
-            Automatisch gebaute Android-APK für **EuroBörse 27** (alle 27 EU-Aktienmärkte mit Live-Daten direkt aus der App).
+            Automatisch gebaute Android-APK für **EuroBörse 27 v${{ env.APP_VER }}** (alle 27 EU-Aktienmärkte, 554+ Index-Aktien, Live-EU-Aktiensuche, SMA-180, KBV & 15m Kerzencharts direkt aus der App).
 
             **Installation auf Android:**
-            1. `EuroBoerse27-android.apk` herunterladen
+            1. `EuroBoerse27-v${{ env.APP_VER }}.apk` herunterladen
             2. Öffnen und ggf. „Aus dieser Quelle installieren“ erlauben
-          files: dist/EuroBoerse27-android.apk
+          files: |
+            dist/EuroBoerse27-android.apk
+            dist/EuroBoerse27-v${{ env.APP_VER }}.apk

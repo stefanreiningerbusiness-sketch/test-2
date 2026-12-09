@@ -494,4 +494,80 @@ class LiveMarketApi(context: Context) {
         }
         return JSONObject().put("error", "Chart unavailable").toString()
     }
+
+    private val searchCache = ConcurrentHashMap<String, Pair<Long, String>>()
+    private val euSuffixMap = mapOf(
+        ".DE" to Pair("DE", "EUR"), ".F" to Pair("DE", "EUR"), ".HM" to Pair("DE", "EUR"),
+        ".SG" to Pair("DE", "EUR"), ".MU" to Pair("DE", "EUR"), ".VI" to Pair("AT", "EUR"),
+        ".PA" to Pair("FR", "EUR"), ".AS" to Pair("NL", "EUR"), ".MI" to Pair("IT", "EUR"),
+        ".MC" to Pair("ES", "EUR"), ".ST" to Pair("SE", "SEK"), ".CO" to Pair("DK", "DKK"),
+        ".BR" to Pair("BE", "EUR"), ".HE" to Pair("FI", "EUR"), ".IR" to Pair("IE", "EUR"),
+        ".WA" to Pair("PL", "PLN"), ".LS" to Pair("PT", "EUR"), ".AT" to Pair("GR", "EUR"),
+        ".PR" to Pair("CZ", "CZK"), ".BD" to Pair("HU", "HUF"), ".RO" to Pair("RO", "RON"),
+        ".TL" to Pair("EE", "EUR"), ".VS" to Pair("LT", "EUR"), ".RG" to Pair("LV", "EUR")
+    )
+
+    fun searchLiveEquities(query: String): String {
+        val clean = query.trim().take(50)
+        if (clean.length < 2) {
+            return JSONObject().put("query", clean).put("results", JSONArray()).toString()
+        }
+        val key = clean.lowercase()
+        val now = System.currentTimeMillis()
+        searchCache[key]?.let { (ts, cached) ->
+            if (now - ts < chartTtlMs) return cached
+        }
+
+        val matched = mutableListOf<Pair<JSONObject, Pair<String, String>>>()
+        val enc = URLEncoder.encode(clean, "UTF-8")
+        for (host in listOf("query2.finance.yahoo.com", "query1.finance.yahoo.com")) {
+            try {
+                val url = "https://$host/v1/finance/search?q=$enc&quotesCount=14&newsCount=0"
+                val json = JSONObject(httpGet(url, 6000))
+                val quotes = json.optJSONArray("quotes") ?: continue
+                for (i in 0 until quotes.length()) {
+                    val q = quotes.optJSONObject(i) ?: continue
+                    val sym = q.optString("symbol", "")
+                    val qType = q.optString("quoteType", "")
+                    if (sym.isEmpty() || (qType != "EQUITY" && qType != "ETF")) continue
+                    val dot = sym.lastIndexOf('.')
+                    if (dot < 0) continue
+                    val eu = euSuffixMap[sym.substring(dot).uppercase()] ?: continue
+                    matched.add(Pair(q, eu))
+                    if (matched.size >= 8) break
+                }
+                if (matched.isNotEmpty()) break
+            } catch (_: Exception) {
+            }
+        }
+
+        val syms = matched.map { it.first.getString("symbol") }
+        val sparkMap = if (syms.isNotEmpty()) fetchYahooSparkBatch(syms) else emptyMap()
+        val results = JSONArray()
+        for ((q, eu) in matched) {
+            val sym = q.getString("symbol")
+            val sp = sparkMap[sym] ?: continue
+            val obj = JSONObject().apply {
+                put("symbol", sym)
+                put("ticker", sym.substringBefore('.'))
+                put("name", q.optString("shortname", "").ifEmpty { q.optString("longname", sym) })
+                put("exchange", q.optString("exchDisp", "").ifEmpty { q.optString("exchange", "") })
+                put("sector", q.optString("sectorDisp", "").ifEmpty { q.optString("sector", "EU-Aktie") })
+                put("countryCode", eu.first)
+                put("currency", eu.second)
+                put("p", sp.price)
+                put("c", sp.changePct)
+                if (sp.series1M != null) {
+                    val arr = JSONArray()
+                    sp.series1M.forEach { v -> arr.put(v) }
+                    put("series1M", arr)
+                }
+            }
+            results.put(obj)
+        }
+
+        val out = JSONObject().put("query", clean).put("results", results).toString()
+        searchCache[key] = Pair(System.currentTimeMillis(), out)
+        return out
+    }
 }
