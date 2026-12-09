@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
   <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
-  <link rel="stylesheet" href="./styles.css?v=1.4.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.5.0" />
 </head>
 <body>
   <div class="container">
@@ -16,9 +16,9 @@
           <div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
-              <span class="tag" style="color:var(--primary);font-weight:600;">v1.4</span>
+              <span class="tag" style="color:var(--primary);font-weight:600;">v1.5</span>
             </div>
-            <p id="appSubtitle">27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE &amp; Baltikum · 554+ Index-Aktien, SMA-180 &amp; KBV</p>
+            <p id="appSubtitle">27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE &amp; Baltikum · 554+ Aktien, SMA-180, BB(20) &amp; KBV</p>
           </div>
         </div>
 
@@ -93,6 +93,8 @@
         <div class="kpi-sub">21× EUR (inkl. Bulgarien 2026) · 6× Lokal</div>
       </div>
     </section>
+
+    <section id="moversStrip" class="movers-strip tf-strip" aria-label="EU-27 Top Gewinner und Verlierer"></section>
 
     <div id="alertBanner" class="card hidden" style="border-color:var(--warning);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;">
       <div id="alertBannerText" style="font-size:12.5px;font-weight:500;"></div>
@@ -176,14 +178,20 @@
       <div class="card" style="display:flex;flex-direction:column;gap:14px;">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div>
-            <h2 style="margin:0;font-size:15px;">EU-27 Performance- &amp; Bewertungs-Heatmap nach Region</h2>
-            <p class="muted" style="margin:2px 0 0;font-size:12px;">Alle 27 EU-Leitindizes gruppiert nach Region — Klick öffnet Börsendetails</p>
+            <h2 style="margin:0;font-size:15px;">EU-27 Performance- &amp; Bewertungs-Heatmap</h2>
+            <p class="muted" style="margin:2px 0 0;font-size:12px;">Alle 27 EU-Leitindizes nach Region oder alle 10 EU-Sektoren im direkten Vergleich</p>
           </div>
-          <div class="segmented">
-            <button data-hm="day" class="hm-metric-btn active">Tag %</button>
-            <button data-hm="ytd" class="hm-metric-btn">YTD %</button>
-            <button data-hm="pb" class="hm-metric-btn">KBV</button>
-            <button data-hm="div" class="hm-metric-btn">Dividende %</button>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <div class="segmented">
+              <button id="btnHmCountries" type="button" class="hm-mode-btn active" data-hmmode="countries">Länder (27)</button>
+              <button id="btnHmSectors" type="button" class="hm-mode-btn" data-hmmode="sectors">Sektoren (10)</button>
+            </div>
+            <div class="segmented">
+              <button data-hm="day" class="hm-metric-btn active">Tag %</button>
+              <button data-hm="ytd" class="hm-metric-btn">YTD %</button>
+              <button data-hm="pb" class="hm-metric-btn">KBV</button>
+              <button data-hm="div" class="hm-metric-btn">Dividende %</button>
+            </div>
           </div>
         </div>
         <div id="heatmapContainer" style="display:flex;flex-direction:column;gap:16px;"></div>
@@ -203,6 +211,7 @@
             <option value="chg_asc">Tagesverlierer ↑</option>
             <option value="pb_asc">KBV günstigste ↑</option>
             <option value="pb_desc">KBV höchste ↓</option>
+            <option value="graham_asc">Graham Value (KGV×KBV) ↑</option>
             <option value="pe_asc">KGV günstigste ↑</option>
             <option value="div_desc">Dividendenrendite ↓</option>
           </select>
@@ -218,6 +227,7 @@
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             <button data-stier="all" class="pill stier-btn active">Alle Größen</button>
+            <button data-stier="graham" class="pill stier-btn">Graham Value (≤ 22,5)</button>
             <button data-stier="under_book" class="pill stier-btn">Under Book (KBV &lt; 1,2)</button>
             <button data-stier="small" class="pill stier-btn">Nur kleine EU-Märkte</button>
             <button data-stier="cee_baltic" class="pill stier-btn">Nur CEE &amp; Baltikum</button>
@@ -326,6 +336,8 @@
             </div>
           </div>
 
+          <div id="portfolioRiskBox" class="metric-box tabular" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;"></div>
+
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
               <span>Länder- &amp; Währungsallokation (EUR-Basis)</span>
@@ -406,7 +418,7 @@
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 v1.4 · Alle 27 EU-Mitgliedstaaten, 554+ Index-Aktien &amp; Live-EU-Aktiensuche (inkl. Euro-Beitritt Bulgariens seit 01.01.2026)</span>
+      <span>EuroBörse 27 v1.5 · Alle 27 EU-Mitgliedstaaten, 554+ Aktien, SMA-180, BB(20) &amp; Graham Value (inkl. Bulgarien EUR 2026)</span>
       <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-Kurse, OHLC-Kerzen, SMA-180 &amp; EU-Suche) · EZB/Frankfurter (Live-FX)</span>
     </footer>
   </div>
@@ -428,6 +440,8 @@
         <div class="metric-box"><div class="muted">Div. / Marktkap.</div><div id="modalMcap" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
       </div>
 
+      <div id="modalGrahamBadge" class="metric-box tabular" style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:7px 10px;"></div>
+
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
         <div class="segmented tf-strip">
           <button data-mtf="15m" class="mtf-btn">15m</button>
@@ -437,8 +451,9 @@
           <button data-mtf="3M" class="mtf-btn">3M</button>
           <button data-mtf="1Y" class="mtf-btn">1J</button>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button id="btnModalSma180" type="button" class="pill active" style="padding:3px 8px;">SMA-180</button>
+        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+          <button id="btnModalSma180" type="button" class="pill sma180-pill active" style="padding:3px 7px;">SMA-180</button>
+          <button id="btnModalBb" type="button" class="pill bb-pill active" style="padding:3px 7px;">BB(20)</button>
           <div class="segmented">
             <button data-mtype="line" class="mtype-btn">Linie</button>
             <button data-mtype="candle" class="mtype-btn active">Kerzen</button>
@@ -446,7 +461,7 @@
         </div>
       </div>
 
-      <div id="modalSmaInfo" class="muted tabular" style="font-size:11.5px;display:flex;justify-content:space-between;gap:6px;"></div>
+      <div id="modalSmaInfo" class="muted tabular" style="font-size:11.5px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;"></div>
 
       <div class="chart-box" style="height:170px;">
         <canvas id="modalChartCanvas"></canvas>
@@ -485,6 +500,6 @@
 
   <div id="swipeToast" class="swipe-toast" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=1.4.0"></script>
+  <script type="module" src="./app.js?v=1.5.0"></script>
 </body>
 </html>

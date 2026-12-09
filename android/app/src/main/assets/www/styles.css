@@ -681,3 +681,34 @@ tbody tr:hover { background: var(--surface-subtle); }
 }
 .tf-strip::-webkit-scrollbar { display: none; }
 
+.movers-strip {
+  gap: 6px;
+  align-items: center;
+  padding: 2px 0;
+}
+
+.mover-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.1s ease;
+}
+.mover-chip:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.bb-pill.active {
+  background: #0d9488;
+  color: #ffffff;
+}
+
+
