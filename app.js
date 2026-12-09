@@ -3,7 +3,7 @@ import { FX_PER_EUR, CURR_SYMBOL, buildMarketDataset } from './data/eu-markets.j
 const { markets: MARKETS, allStocks: ALL_STOCKS, marketByCode: MARKET_BY_CODE, stockById: STOCK_BY_ID } = buildMarketDataset();
 const liveFx = { ...FX_PER_EUR };
 
-const STORAGE_KEY = 'euroboerse27_repo_v2';
+const STORAGE_KEY = 'euroboerse27_repo_v3';
 let saved = null;
 try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch {}
 
@@ -19,11 +19,13 @@ const state = {
   regionFilter: 'all',
   tierFilter: 'all',
   currFilter: 'all',
+  onlyOpenFilter: false,
   marketSearch: '',
   marketSort: 'mcap_desc',
   marketViewMode: 'cards',
   selectedMarketCode: 'HU',
   detailTf: '1M',
+  showSma: true,
   heatmapMetric: 'day',
   screenerSearch: '',
   screenerCountry: 'all',
@@ -33,11 +35,12 @@ const state = {
   compareCodes: ['DE', 'HU', 'RO', 'PL', 'SI'],
   compareTf: 'YTD',
   watchlist: saved?.watchlist || ['DE:SAP', 'HU:OTP', 'RO:H2O', 'SI:KRKG', 'BG:SLYG', 'HR:HT'],
+  alerts: saved?.alerts || [],
   portfolio: saved?.portfolio || [
     { id: 'DE:SAP', qty: 12, avgPriceLocal: 185.00 },
     { id: 'HU:OTP', qty: 80, avgPriceLocal: 38500.00 },
     { id: 'RO:H2O', qty: 120, avgPriceLocal: 184.00 },
-    { id: 'SI:KRKG', qty: 20, avgPriceLocal: 146.00 },
+    { id: 'SI:KRKG', qty: 20, avgPriceLocal: 238.00 },
     { id: 'BG:SLYG', qty: 40, avgPriceLocal: 61.50 }
   ],
   modalStockId: null
@@ -60,6 +63,7 @@ function persist() {
       theme: state.theme,
       currencyMode: state.currencyMode,
       watchlist: state.watchlist,
+      alerts: state.alerts,
       portfolio: state.portfolio
     }));
   } catch {}
@@ -86,6 +90,88 @@ function fmtMcapBn(bnEur) {
   if (bnEur >= 1000) return `€${fmtNum(bnEur / 1000, 2)} Bio.`;
   if (bnEur >= 1) return `€${fmtNum(bnEur, bnEur >= 100 ? 0 : 1)} Mrd.`;
   return `€${fmtNum(bnEur * 1000, 0)} Mio.`;
+}
+
+// Improvement 1: Live CET/CEST Exchange Open/Closed Calculator
+function isExchangeOpen(hoursStr) {
+  try {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Berlin',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(now);
+    const weekday = parts.find(p => p.type === 'weekday')?.value || '';
+    if (weekday === 'Sat' || weekday === 'Sun') return false;
+    const h = Number(parts.find(p => p.type === 'hour')?.value || 0);
+    const min = Number(parts.find(p => p.type === 'minute')?.value || 0);
+    const curMins = h * 60 + min;
+
+    const match = hoursStr.match(/(\d{2}):(\d{2})[–-](\d{2}):(\d{2})/);
+    if (!match) return false;
+    const startMins = Number(match[1]) * 60 + Number(match[2]);
+    const endMins = Number(match[3]) * 60 + Number(match[4]);
+    return curMins >= startMins && curMins <= endMins;
+  } catch {
+    return false;
+  }
+}
+
+function openBadgeHtml(hoursStr) {
+  const open = isExchangeOpen(hoursStr);
+  if (open) {
+    return `<span class="tag" style="color:var(--success);" title="${hoursStr}">${state.lang === 'de' ? '● Offen' : '● Open'}</span>`;
+  }
+  return `<span class="tag" title="${hoursStr}">${state.lang === 'de' ? '○ Zu' : '○ Closed'}</span>`;
+}
+
+// Improvement 2: Technical Indicators (SMA & RSI-14)
+function calcSma(series, period = 5) {
+  return series.map((_, i) => {
+    const start = Math.max(0, i - period + 1);
+    const slice = series.slice(start, i + 1);
+    return slice.reduce((a, b) => a + b, 0) / slice.length;
+  });
+}
+
+function calcRsi(series, period = 14) {
+  if (!series || series.length < 3) return 50;
+  const n = Math.min(period, series.length - 1);
+  let gains = 0, losses = 0;
+  for (let i = series.length - n; i < series.length; i++) {
+    const diff = series[i] - series[i - 1];
+    if (diff > 0) gains += diff;
+    else losses -= diff;
+  }
+  if (losses === 0) return gains === 0 ? 50 : 100;
+  const rs = (gains / n) / (losses / n);
+  return 100 - (100 / (1 + rs));
+}
+
+// Improvement 4: Price Alerts Engine
+function checkAlerts() {
+  const triggered = [];
+  state.alerts.forEach(a => {
+    const st = STOCK_BY_ID[a.stockId];
+    if (!st) return;
+    const hit = a.dir === 'above' ? st.p >= a.target : st.p <= a.target;
+    a.triggered = hit;
+    if (hit && !a.dismissed) {
+      const m = MARKET_BY_CODE[st.marketCode];
+      triggered.push(`${m.flag} ${st.t} ${a.dir === 'above' ? '≥' : '≤'} ${fmtNum(a.target, 2)} ${st.currency} (aktuell ${fmtNum(st.p, 2)})`);
+    }
+  });
+  const banner = document.getElementById('alertBanner');
+  if (banner) {
+    if (triggered.length) {
+      document.getElementById('alertBannerText').textContent = `🔔 Kursalarm ausgelöst: ${triggered.join(' · ')}`;
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
 }
 
 function statusBadgeHtml(status, symbol = '') {
@@ -167,8 +253,8 @@ async function fetchLiveData(forceRefresh = false) {
       footerEl.textContent = `Live aktiv: ${payload.stats.liveMarkets}/27 Märkte & ${payload.stats.liveStocks}/135 Aktien · EZB-FX (${payload.fx?.date || 'heute'})${payload.stats.eodhdEnabled ? ' · EODHD aktiv' : ''}`;
     }
 
+    checkAlerts();
     refreshAll();
-    // Also fetch active chart timeframe if live
     fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
   } catch {
     state.liveConnected = false;
@@ -230,7 +316,7 @@ function drawSparkline(canvas, data, positive) {
   ctx.stroke();
 }
 
-function drawDetailChart(canvas, data, positive, tooltipEl, label) {
+function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
@@ -243,6 +329,7 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label) {
   const plotW = w - padL - padR, plotH = h - padT - padB;
   const min = Math.min(...data), max = Math.max(...data), span = max - min || 1;
   const lineColor = positive ? cssVar('--success') : cssVar('--error');
+  const smaColor = cssVar('--warning') || '#d97706';
   const borderColor = cssVar('--border');
   const mutedColor = cssVar('--muted');
 
@@ -290,6 +377,21 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label) {
     ctx.lineWidth = 2;
     ctx.stroke();
 
+    // Optional SMA overlay line
+    if (Array.isArray(smaSeries) && smaSeries.length === data.length) {
+      ctx.beginPath();
+      smaSeries.forEach((v, i) => {
+        const x = padL + (i / (smaSeries.length - 1)) * plotW;
+        const y = padT + plotH - ((v - min) / span) * plotH;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = smaColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     if (hoverIdx >= 0 && hoverIdx < data.length) {
       const x = padL + (hoverIdx / (data.length - 1)) * plotW;
       const y = padT + plotH - ((data[hoverIdx] - min) / span) * plotH;
@@ -316,7 +418,8 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label) {
     render(idx);
     if (tooltipEl) {
       const chg = ((data[idx] - data[0]) / data[0]) * 100;
-      tooltipEl.textContent = `${label}: ${fmtIndex(data[idx])} (${fmtPct(chg)})`;
+      const smaTxt = smaSeries ? ` · SMA ${fmtIndex(smaSeries[idx])}` : '';
+      tooltipEl.textContent = `${label}: ${fmtIndex(data[idx])} (${fmtPct(chg)})${smaTxt}`;
       tooltipEl.classList.remove('hidden');
     }
   };
@@ -484,6 +587,7 @@ function getFilteredMarkets() {
     if (state.tierFilter !== 'all' && m.tier !== state.tierFilter) return false;
     if (state.currFilter === 'eur' && !m.eurozone) return false;
     if (state.currFilter === 'noneur' && m.eurozone) return false;
+    if (state.onlyOpenFilter && !isExchangeOpen(m.hours)) return false;
     if (q) {
       const hay = `${m.nameDE} ${m.nameEN} ${m.code} ${m.exchange} ${m.indexName} ${m.city} ${m.currency} ${m.mic}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -505,6 +609,12 @@ function renderMarketsList() {
   document.querySelectorAll('.region-pill').forEach(b => b.classList.toggle('active', b.dataset.region === state.regionFilter));
   document.querySelectorAll('.tier-pill').forEach(b => b.classList.toggle('active', b.dataset.tier === state.tierFilter));
   document.querySelectorAll('.curr-pill').forEach(b => b.classList.toggle('active', b.dataset.currfilter === state.currFilter));
+  const openBtn = document.getElementById('btnOnlyOpen');
+  if (openBtn) {
+    const openCount = MARKETS.filter(m => isExchangeOpen(m.hours)).length;
+    openBtn.classList.toggle('active', state.onlyOpenFilter);
+    openBtn.textContent = `● Offen (${openCount})`;
+  }
   document.getElementById('btnViewCards').classList.toggle('active', state.marketViewMode === 'cards');
   document.getElementById('btnViewTable').classList.toggle('active', state.marketViewMode === 'table');
 
@@ -521,7 +631,7 @@ function renderMarketsList() {
       <button type="button" data-market-code="${m.code}" class="market-card ${m.code === state.selectedMarketCode ? 'selected' : ''}">
         <div class="mc-top">
           <div style="min-width:0;">
-            <div class="mc-country">${m.flag} <span>${countryName(m)}</span> <span class="tag">${m.currency}</span> ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}</div>
+            <div class="mc-country">${m.flag} <span>${countryName(m)}</span> <span class="tag">${m.currency}</span> ${openBadgeHtml(m.hours)}</div>
             <div class="mc-exchange">${m.exchange}</div>
           </div>
           <div style="text-align:right;flex-shrink:0;" class="tabular">
@@ -531,7 +641,7 @@ function renderMarketsList() {
         </div>
         <div class="mc-bottom">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-            <strong style="color:var(--fg);">${m.indexName}</strong> · ${TIER_LABELS[state.lang][m.tier]} · ${fmtMcapBn(m.mcapEurBn)}
+            <strong style="color:var(--fg);">${m.indexName}</strong> · ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')} · ${fmtMcapBn(m.mcapEurBn)}
           </span>
           <canvas data-spark="${m.code}" class="spark-canvas"></canvas>
         </div>
@@ -548,10 +658,10 @@ function renderMarketsList() {
     document.getElementById('marketsTableBody').innerHTML = list.map(m => `
       <tr data-market-code="${m.code}" style="cursor:pointer;${m.code === state.selectedMarketCode ? 'background:var(--surface-subtle);' : ''}">
         <td>
-          <strong>${m.flag} ${countryName(m)}</strong> <span class="muted">(${m.currency})</span> ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}
+          <strong>${m.flag} ${countryName(m)}</strong> <span class="muted">(${m.currency})</span> ${openBadgeHtml(m.hours)}
           <div class="muted" style="font-size:12px;">${m.exchange}</div>
         </td>
-        <td><strong>${m.indexName}</strong></td>
+        <td><strong>${m.indexName}</strong> ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}</td>
         <td class="num tabular">${fmtIndex(m.indexValue)}</td>
         <td class="num tabular ${pctClass(m.changePct)}"><strong>${fmtPct(m.changePct)}</strong></td>
         <td class="num tabular ${pctClass(m.ytdPct)}">${fmtPct(m.ytdPct)}</td>
@@ -566,6 +676,9 @@ function renderMarketsList() {
       renderMarketsList();
       renderMarketDetail();
       fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+      if (window.innerWidth < 1024) {
+        document.getElementById('marketDetailPane')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     };
   });
 }
@@ -577,6 +690,14 @@ function renderMarketDetail() {
   const periodPct = ((series[series.length - 1] - series[0]) / series[0]) * 100;
   const fxNote = m.currency === 'EUR' ? 'Eurozone (EUR)' : `1 EUR = ${fmtNum(liveFx[m.currency], 2)} ${m.currency}`;
 
+  // Technical indicators (Improvement 2)
+  const rsi = calcRsi(series, 14);
+  const rsiLabel = rsi >= 70 ? 'Überkauft' : rsi <= 30 ? 'Überverkauft' : 'Neutral';
+  const rsiCls = rsi >= 70 ? 'neg' : rsi <= 30 ? 'pos' : 'muted';
+  const highVal = Math.max(...series);
+  const lowVal = Math.min(...series);
+  const smaSeries = state.showSma ? calcSma(series, 5) : null;
+
   pane.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
       <div>
@@ -584,7 +705,7 @@ function renderMarketDetail() {
           <span style="font-size:20px;">${m.flag}</span>
           <h2 style="margin:0;font-size:17px;">${countryName(m)}</h2>
           <span class="tag">${m.mic}</span>
-          <span class="tag">${TIER_LABELS[state.lang][m.tier]}</span>
+          ${openBadgeHtml(m.hours)}
           ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}
         </div>
         <div class="muted" style="font-size:12px;margin-top:2px;">${m.exchange} · ${m.city}${m.sourceSymbol ? ` · Feed: ${m.sourceSymbol}` : ''}</div>
@@ -603,6 +724,13 @@ function renderMarketDetail() {
       <div class="segmented">
         ${['1D','1W','1M','YTD','1Y'].map(tf => `<button data-dtf="${tf}" class="dtf-btn ${state.detailTf === tf ? 'active' : ''}">${tf === '1D' ? '1T' : tf === '1Y' ? '1J' : tf}</button>`).join('')}
       </div>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;font-size:12px;">
+      <div class="tabular muted">
+        RSI-14: <strong class="${rsiCls}">${fmtNum(rsi, 0)} (${rsiLabel})</strong> · Hoch ${fmtIndex(highVal)} / Tief ${fmtIndex(lowVal)}
+      </div>
+      <button id="btnToggleSma" type="button" class="pill ${state.showSma ? 'active' : ''}" style="padding:3px 8px;">SMA-5</button>
     </div>
 
     <div class="chart-box">
@@ -651,6 +779,10 @@ function renderMarketDetail() {
     }
     switchTab('compare');
   };
+  document.getElementById('btnToggleSma').onclick = () => {
+    state.showSma = !state.showSma;
+    renderMarketDetail();
+  };
   pane.querySelectorAll('.dtf-btn').forEach(b => b.onclick = () => {
     state.detailTf = b.dataset.dtf;
     renderMarketDetail();
@@ -660,7 +792,7 @@ function renderMarketDetail() {
   pane.querySelectorAll('[data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
 
   requestAnimationFrame(() => {
-    drawDetailChart(document.getElementById('detailChartCanvas'), series, periodPct >= 0, document.getElementById('detailChartTooltip'), m.indexName);
+    drawDetailChart(document.getElementById('detailChartCanvas'), series, periodPct >= 0, document.getElementById('detailChartTooltip'), m.indexName, smaSeries);
   });
 }
 
@@ -807,8 +939,49 @@ function renderCompareView() {
   requestAnimationFrame(drawCompareChart);
 }
 
+// Improvement 5a: EU-7 Live FX Converter
+function renderFxConverter() {
+  const amtEl = document.getElementById('fxAmount');
+  const fromEl = document.getElementById('fxFrom');
+  const toEl = document.getElementById('fxTo');
+  const resEl = document.getElementById('fxResult');
+  const dateEl = document.getElementById('fxConvDate');
+  if (!amtEl || !resEl) return;
+
+  const amt = Math.max(0, Number(amtEl.value) || 0);
+  const from = fromEl.value;
+  const to = toEl.value;
+  const eurVal = amt / (liveFx[from] || 1);
+  const converted = eurVal * (liveFx[to] || 1);
+  const rate = (liveFx[to] || 1) / (liveFx[from] || 1);
+
+  resEl.textContent = `${fmtNum(amt, 2)} ${from} = ${fmtNum(converted, 2)} ${to}  (1 ${from} = ${fmtNum(rate, 4)} ${to})`;
+  if (dateEl) dateEl.textContent = state.liveFxDate ? `EZB ${state.liveFxDate}` : 'EZB-Kurs';
+}
+
+// Improvement 5b: Portfolio CSV Export
+function exportPortfolioCsv() {
+  const header = ['Ticker', 'Name', 'Land', 'Währung', 'Stück', 'Kurs_Lokal', 'Wert_EUR', 'Dividende_Pct', 'Jahresdividende_EUR'];
+  const lines = [header.join(';')];
+  state.portfolio.forEach(pos => {
+    const st = STOCK_BY_ID[pos.id];
+    if (!st) return;
+    const m = MARKET_BY_CODE[st.marketCode];
+    const valEur = toEur(st.p * pos.qty, st.currency);
+    const annualDiv = valEur * (st.d / 100);
+    lines.push([st.t, `"${st.n}"`, m.nameDE, st.currency, pos.qty, st.p.toFixed(3), valEur.toFixed(2), st.d.toFixed(1), annualDiv.toFixed(2)].join(';'));
+  });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `euroboerse27-depot-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function renderPortfolioAndWatchlist() {
-  let totalEur = 0, totalCostEur = 0;
+  let totalEur = 0, totalCostEur = 0, totalDivEur = 0;
   const byCountry = {};
   const palette = getChartPalette();
 
@@ -822,6 +995,7 @@ function renderPortfolioAndWatchlist() {
     const pnlPct = costEur > 0 ? (pnlEur / costEur) * 100 : 0;
     totalEur += valEur;
     totalCostEur += costEur;
+    totalDivEur += valEur * (st.d / 100);
     byCountry[m.code] = (byCountry[m.code] || 0) + valEur;
     return `
       <tr>
@@ -841,6 +1015,13 @@ function renderPortfolioAndWatchlist() {
   pnlEl.textContent = `${pnlTotal >= 0 ? '+' : ''}€${fmtNum(pnlTotal, 2)} (${fmtPct(pnlPct)})`;
   pnlEl.className = `tabular ${pctClass(pnlTotal)}`;
 
+  // Improvement 3: Dividend income KPI
+  const divEl = document.getElementById('portDivEur');
+  if (divEl) {
+    const weightedYield = totalEur > 0 ? (totalDivEur / totalEur) * 100 : 0;
+    divEl.textContent = `€${fmtNum(totalDivEur, 0)}/J (${fmtNum(weightedYield, 1)}%)`;
+  }
+
   const entries = Object.entries(byCountry).sort((a, b) => b[1] - a[1]);
   document.getElementById('portCountryCount').textContent = `${entries.length} / 27`;
   document.getElementById('portAllocBar').innerHTML = entries.map(([code, val], idx) =>
@@ -850,6 +1031,36 @@ function renderPortfolioAndWatchlist() {
     const m = MARKET_BY_CODE[code];
     return `<span class="tabular"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${palette[idx % palette.length]};margin-right:4px;"></span>${m.flag} ${countryName(m)} (${m.currency}) ${fmtNum(totalEur > 0 ? (val / totalEur) * 100 : 0, 1)}%</span>`;
   }).join('');
+
+  // Render active price alerts list
+  const alertsCountEl = document.getElementById('alertsSubCount');
+  const alertsListEl = document.getElementById('alertsListContainer');
+  if (alertsCountEl && alertsListEl) {
+    alertsCountEl.textContent = `${state.alerts.length} Alarme`;
+    alertsListEl.innerHTML = state.alerts.map((a, idx) => {
+      const st = STOCK_BY_ID[a.stockId];
+      if (!st) return '';
+      const m = MARKET_BY_CODE[st.marketCode];
+      return `
+        <div class="stock-row" style="border:1px solid ${a.triggered ? 'var(--warning)' : 'var(--border-subtle)'};border-radius:var(--radius-sm);">
+          <div style="font-size:12.5px;">
+            <strong>${m.flag} ${st.t}</strong> ${a.dir === 'above' ? '≥' : '≤'} <span class="tabular">${fmtNum(a.target, 2)} ${st.currency}</span>
+            ${a.triggered ? `<span class="tag" style="color:var(--warning);">Ausgelöst!</span>` : ''}
+          </div>
+          <button type="button" data-del-alert="${idx}" class="btn" style="padding:3px 7px;">✕</button>
+        </div>`;
+    }).join('') || `<div class="muted" style="font-size:12px;">Noch keine Kursalarme — klicke auf eine Aktie, um einen Zielkurs festzulegen.</div>`;
+    alertsListEl.querySelectorAll('[data-del-alert]').forEach(b => {
+      b.onclick = () => {
+        state.alerts.splice(Number(b.dataset.delAlert), 1);
+        persist();
+        checkAlerts();
+        renderPortfolioAndWatchlist();
+      };
+    });
+  }
+
+  renderFxConverter();
 
   document.getElementById('watchlistSubCount').textContent = `${state.watchlist.length} Einträge`;
   document.getElementById('watchlistContainer').innerHTML = state.watchlist.map(id => {
@@ -901,11 +1112,15 @@ function openStockModal(stockId) {
   };
   qtyInput.oninput = updatePreview;
   updatePreview();
+
+  const alertInput = document.getElementById('modalAlertTarget');
+  if (alertInput) alertInput.value = (st.p * 1.05).toFixed(st.p < 2 ? 3 : 2);
+
   document.getElementById('btnModalWatch').textContent = state.watchlist.includes(st.id) ? '★ Auf Watchlist' : '☆ Watchlist';
   document.getElementById('tradeModal').classList.remove('hidden');
 
   requestAnimationFrame(() => {
-    drawDetailChart(document.getElementById('modalChartCanvas'), st.history, st.c >= 0, null, st.t);
+    drawDetailChart(document.getElementById('modalChartCanvas'), st.history, st.c >= 0, null, st.t, calcSma(st.history, 5));
   });
 }
 
@@ -967,6 +1182,7 @@ document.getElementById('btnViewTable').onclick = () => { state.marketViewMode =
 document.querySelectorAll('.region-pill').forEach(b => b.onclick = () => { state.regionFilter = b.dataset.region; renderMarketsList(); });
 document.querySelectorAll('.tier-pill').forEach(b => b.onclick = () => { state.tierFilter = b.dataset.tier; renderMarketsList(); });
 document.querySelectorAll('.curr-pill').forEach(b => b.onclick = () => { state.currFilter = b.dataset.currfilter; renderMarketsList(); });
+document.getElementById('btnOnlyOpen').onclick = () => { state.onlyOpenFilter = !state.onlyOpenFilter; renderMarketsList(); };
 document.querySelectorAll('.hm-metric-btn').forEach(b => b.onclick = () => { state.heatmapMetric = b.dataset.hm; renderHeatmap(); });
 
 document.getElementById('stockSearch').oninput = (e) => { state.screenerSearch = e.target.value; renderScreener(); };
@@ -987,9 +1203,32 @@ document.querySelectorAll('.preset-btn').forEach(b => b.onclick = () => {
   renderCompareView();
 });
 
+document.getElementById('btnDismissAlerts').onclick = () => {
+  state.alerts.forEach(a => { if (a.triggered) a.dismissed = true; });
+  persist();
+  checkAlerts();
+};
+
+document.getElementById('fxAmount').oninput = renderFxConverter;
+document.getElementById('fxFrom').onchange = renderFxConverter;
+document.getElementById('fxTo').onchange = renderFxConverter;
+document.getElementById('btnExportCsv').onclick = exportPortfolioCsv;
+
 document.getElementById('btnCloseModal').onclick = closeStockModal;
 document.getElementById('tradeModal').onclick = (e) => { if (e.target.id === 'tradeModal') closeStockModal(); };
 document.getElementById('btnModalWatch').onclick = () => { if (state.modalStockId) toggleWatchlist(state.modalStockId); };
+document.getElementById('btnAddAlert').onclick = () => {
+  const st = STOCK_BY_ID[state.modalStockId];
+  if (!st) return;
+  const target = Number(document.getElementById('modalAlertTarget').value);
+  const dir = document.getElementById('modalAlertDir').value;
+  if (!Number.isFinite(target) || target <= 0) return;
+  state.alerts.unshift({ stockId: st.id, dir, target, triggered: false, dismissed: false });
+  persist();
+  checkAlerts();
+  closeStockModal();
+  switchTab('portfolio');
+};
 document.getElementById('btnModalBuy').onclick = () => {
   const st = STOCK_BY_ID[state.modalStockId];
   if (!st) return;
@@ -1010,7 +1249,7 @@ document.getElementById('btnResetPortfolio').onclick = () => {
     { id: 'DE:SAP', qty: 12, avgPriceLocal: 185.00 },
     { id: 'HU:OTP', qty: 80, avgPriceLocal: 38500.00 },
     { id: 'RO:H2O', qty: 120, avgPriceLocal: 184.00 },
-    { id: 'SI:KRKG', qty: 20, avgPriceLocal: 146.00 },
+    { id: 'SI:KRKG', qty: 20, avgPriceLocal: 238.00 },
     { id: 'BG:SLYG', qty: 40, avgPriceLocal: 61.50 }
   ];
   persist();
@@ -1022,7 +1261,20 @@ window.addEventListener('resize', () => {
   if (state.activeTab === 'compare') drawCompareChart();
 });
 
+window.__euroboerseHandleBack = () => {
+  if (state.modalStockId) {
+    closeStockModal();
+    return true;
+  }
+  if (state.activeTab !== 'markets') {
+    switchTab('markets');
+    return true;
+  }
+  return false;
+};
+
 initScreenerDropdowns();
+checkAlerts();
 refreshAll();
 fetchLiveData(false);
 setInterval(() => fetchLiveData(false), 60_000);

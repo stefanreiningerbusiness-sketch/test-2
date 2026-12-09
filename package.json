@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "android:sync": "node scripts/sync-android-assets.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -1,0 +1,371 @@
+package eu.euroboerse27.app
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+class LiveMarketApi(context: Context) {
+
+    private val configJson: JSONObject
+    private val cacheTtlMs = 60_000L
+    private val chartTtlMs = 120_000L
+
+    @Volatile
+    private var snapshotTs = 0L
+    @Volatile
+    private var snapshotJson: String? = null
+    private val snapshotLock = Any()
+
+    private val chartCache = ConcurrentHashMap<String, Pair<Long, String>>()
+
+    init {
+        val raw = context.assets.open("www/data/native-symbols.json")
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        configJson = JSONObject(raw)
+    }
+
+    private fun httpGet(urlStr: String, timeoutMs: Int = 7000): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code")
+            }
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                return reader.readText()
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchLiveFx(): Pair<JSONObject, Map<String, Double>> {
+        val ratesMap = mutableMapOf<String, Double>("EUR" to 1.0)
+        val fallbackObj = configJson.optJSONObject("fxFallback")
+        if (fallbackObj != null) {
+            val keys = fallbackObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                ratesMap[k] = fallbackObj.optDouble(k, 1.0)
+            }
+        }
+
+        try {
+            val body = httpGet("https://api.frankfurter.dev/v1/latest?base=EUR&symbols=HUF,RON,PLN,CZK,SEK,DKK", 5000)
+            val data = JSONObject(body)
+            val rates = data.optJSONObject("rates")
+            if (rates != null) {
+                val keys = rates.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    ratesMap[k] = rates.optDouble(k, ratesMap[k] ?: 1.0)
+                }
+                val fxObj = JSONObject().apply {
+                    put("source", "ECB / Frankfurter (Live)")
+                    put("date", data.optString("date", ""))
+                    val rJson = JSONObject()
+                    for ((k, v) in ratesMap) rJson.put(k, v)
+                    put("rates", rJson)
+                }
+                return Pair(fxObj, ratesMap)
+            }
+        } catch (_: Exception) {
+        }
+
+        val fxFallback = JSONObject().apply {
+            put("source", "Referenz-FX")
+            put("date", JSONObject.NULL)
+            val rJson = JSONObject()
+            for ((k, v) in ratesMap) rJson.put(k, v)
+            put("rates", rJson)
+        }
+        return Pair(fxFallback, ratesMap)
+    }
+
+    private data class QuoteData(
+        val symbol: String,
+        val price: Double,
+        val changePct: Double,
+        val marketTime: String,
+        val series1M: List<Double>?
+    )
+
+    private fun fetchYahooSparkBatch(symbols: List<String>): Map<String, QuoteData> {
+        if (symbols.isEmpty()) return emptyMap()
+        val joined = symbols.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
+        val hosts = listOf("query2.finance.yahoo.com", "query1.finance.yahoo.com")
+
+        for (host in hosts) {
+            try {
+                val url = "https://$host/v8/finance/spark?symbols=$joined&range=1mo&interval=1d"
+                val data = JSONObject(httpGet(url, 8000))
+                val out = mutableMapOf<String, QuoteData>()
+                for (sym in symbols) {
+                    val item = data.optJSONObject(sym) ?: continue
+                    val closeArr = item.optJSONArray("close")
+                    val closes = mutableListOf<Double>()
+                    if (closeArr != null) {
+                        for (i in 0 until closeArr.length()) {
+                            val v = closeArr.optDouble(i, Double.NaN)
+                            if (!v.isNaN() && v.isFinite() && v > 0.0) closes.add(v)
+                        }
+                    }
+                    val fulldayPrice = item.optDouble("fulldayPrice", Double.NaN)
+                    val price = when {
+                        !fulldayPrice.isNaN() && fulldayPrice > 0.0 -> fulldayPrice
+                        closes.isNotEmpty() -> closes.last()
+                        else -> Double.NaN
+                    }
+                    if (price.isNaN() || !price.isFinite()) continue
+
+                    val prevClose = if (closes.size >= 2) {
+                        closes[closes.size - 2]
+                    } else {
+                        val cp = item.optDouble("chartPreviousClose", price)
+                        if (cp.isNaN() || cp <= 0.0) price else cp
+                    }
+                    val fdPct = item.optDouble("fulldayChangePercent", Double.NaN)
+                    val changePct = if (!fdPct.isNaN() && fdPct.isFinite()) {
+                        fdPct
+                    } else if (prevClose > 0.0) {
+                        ((price - prevClose) / prevClose) * 100.0
+                    } else {
+                        0.0
+                    }
+
+                    val tsArr = item.optJSONArray("timestamp")
+                    val lastTs = if (tsArr != null && tsArr.length() > 0) tsArr.optLong(tsArr.length() - 1, 0L) else 0L
+                    val marketTime = if (lastTs > 0L) Instant.ofEpochSecond(lastTs).toString() else Instant.now().toString()
+
+                    out[sym] = QuoteData(
+                        symbol = sym,
+                        price = price,
+                        changePct = changePct,
+                        marketTime = marketTime,
+                        series1M = if (closes.size >= 4) closes else null
+                    )
+                }
+                if (out.isNotEmpty()) return out
+            } catch (_: Exception) {
+            }
+        }
+        return emptyMap()
+    }
+
+    private fun convertCurrency(amount: Double, fromCurr: String?, toCurr: String, fxRates: Map<String, Double>): Double {
+        if (fromCurr.isNullOrEmpty() || fromCurr == toCurr) return amount
+        val fromRate = fxRates[fromCurr] ?: 1.0
+        val toRate = fxRates[toCurr] ?: 1.0
+        return (amount / fromRate) * toRate
+    }
+
+    fun getLiveSnapshot(forceRefresh: Boolean): String {
+        val now = System.currentTimeMillis()
+        val cached = snapshotJson
+        if (!forceRefresh && cached != null && now - snapshotTs < cacheTtlMs) {
+            return cached
+        }
+
+        synchronized(snapshotLock) {
+            val recheck = snapshotJson
+            if (!forceRefresh && recheck != null && System.currentTimeMillis() - snapshotTs < cacheTtlMs) {
+                return recheck
+            }
+
+            val (fxObj, fxRates) = fetchLiveFx()
+            val marketsArr = configJson.getJSONArray("markets")
+            val uniqueSymbols = LinkedHashSet<String>()
+            for (i in 0 until marketsArr.length()) {
+                val m = marketsArr.getJSONObject(i)
+                val yi = m.optString("yahooIndex", "")
+                if (yi.isNotEmpty() && yi != "null") uniqueSymbols.add(yi)
+                val stocks = m.getJSONArray("stocks")
+                for (j in 0 until stocks.length()) {
+                    val y = stocks.getJSONObject(j).optString("y", "")
+                    if (y.isNotEmpty() && y != "null") uniqueSymbols.add(y)
+                }
+            }
+
+            val chunks = uniqueSymbols.toList().chunked(10)
+            val yahooBySym = ConcurrentHashMap<String, QuoteData>()
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                val futures = chunks.map { chunk ->
+                    pool.submit {
+                        val res = fetchYahooSparkBatch(chunk)
+                        yahooBySym.putAll(res)
+                        try { Thread.sleep(100) } catch (_: InterruptedException) {}
+                    }
+                }
+                futures.forEach { it.get() }
+            } finally {
+                pool.shutdown()
+            }
+
+            val marketsOut = JSONObject()
+            val stocksOut = JSONObject()
+            var liveMarketsCount = 0
+            var liveStocksCount = 0
+            var totalStocks = 0
+
+            for (i in 0 until marketsArr.length()) {
+                val m = marketsArr.getJSONObject(i)
+                val code = m.getString("code")
+                val currency = m.getString("currency")
+                val baseIdxVal = m.getDouble("indexValue")
+                val yahooIndex = m.optString("yahooIndex", "")
+                val indexMode = m.optString("indexMode", "direct")
+                val stocks = m.getJSONArray("stocks")
+                val liveStockChanges = mutableListOf<Double>()
+
+                for (j in 0 until stocks.length()) {
+                    totalStocks++
+                    val st = stocks.getJSONObject(j)
+                    val stockId = st.getString("id")
+                    val ySym = st.optString("y", "")
+                    val yCurr = st.optString("yCurr", "").ifEmpty { currency }
+                    val yq = if (ySym.isNotEmpty() && ySym != "null") yahooBySym[ySym] else null
+
+                    if (yq != null) {
+                        val priceInCurr = convertCurrency(yq.price, yCurr, currency, fxRates)
+                        val sObj = JSONObject().apply {
+                            put("p", priceInCurr)
+                            put("c", yq.changePct)
+                            put("liveStatus", "live")
+                            put("sourceSymbol", yq.symbol)
+                            put("updatedAt", yq.marketTime)
+                            if (yq.series1M != null) {
+                                val arr = JSONArray()
+                                yq.series1M.forEach { v -> arr.put(convertCurrency(v, yCurr, currency, fxRates)) }
+                                put("series1M", arr)
+                            }
+                        }
+                        stocksOut.put(stockId, sObj)
+                        liveStocksCount++
+                        liveStockChanges.add(yq.changePct)
+                    }
+                }
+
+                val idxQuote = if (yahooIndex.isNotEmpty() && yahooIndex != "null") yahooBySym[yahooIndex] else null
+                if (idxQuote != null) {
+                    liveMarketsCount++
+                    val mObj = JSONObject()
+                    if (indexMode == "etf_proxy") {
+                        val pct = idxQuote.changePct
+                        val seriesScale = if (code == "RO") 1.0 else (baseIdxVal / idxQuote.price)
+                        mObj.put("indexValue", if (code == "RO") idxQuote.price else baseIdxVal * (1.0 + pct / 100.0))
+                        mObj.put("changePct", pct)
+                        mObj.put("liveStatus", "live_etf")
+                        mObj.put("sourceSymbol", idxQuote.symbol)
+                        mObj.put("updatedAt", idxQuote.marketTime)
+                        if (idxQuote.series1M != null) {
+                            val arr = JSONArray()
+                            idxQuote.series1M.forEach { v -> arr.put(v * seriesScale) }
+                            mObj.put("series1M", arr)
+                        }
+                    } else {
+                        mObj.put("indexValue", idxQuote.price)
+                        mObj.put("changePct", idxQuote.changePct)
+                        mObj.put("liveStatus", "live")
+                        mObj.put("sourceSymbol", idxQuote.symbol)
+                        mObj.put("updatedAt", idxQuote.marketTime)
+                        if (idxQuote.series1M != null) {
+                            val arr = JSONArray()
+                            idxQuote.series1M.forEach { v -> arr.put(v) }
+                            mObj.put("series1M", arr)
+                        }
+                    }
+                    marketsOut.put(code, mObj)
+                } else if (liveStockChanges.isNotEmpty()) {
+                    liveMarketsCount++
+                    val avgChg = liveStockChanges.average()
+                    val mObj = JSONObject().apply {
+                        put("indexValue", baseIdxVal * (1.0 + avgChg / 100.0))
+                        put("changePct", avgChg)
+                        put("liveStatus", "live_basket")
+                        put("sourceSymbol", "${liveStockChanges.size} Live-Werte")
+                        put("updatedAt", Instant.now().toString())
+                    }
+                    marketsOut.put(code, mObj)
+                }
+            }
+
+            val payload = JSONObject().apply {
+                put("fetchedAt", Instant.now().toString())
+                put("fx", fxObj)
+                put("stats", JSONObject().apply {
+                    put("totalMarkets", marketsArr.length())
+                    put("liveMarkets", liveMarketsCount)
+                    put("totalStocks", totalStocks)
+                    put("liveStocks", liveStocksCount)
+                    put("eodhdEnabled", false)
+                })
+                put("markets", marketsOut)
+                put("stocks", stocksOut)
+            }.toString()
+
+            snapshotJson = payload
+            snapshotTs = System.currentTimeMillis()
+            return payload
+        }
+    }
+
+    fun getLiveChart(symbol: String, tf: String): String {
+        val key = "$symbol:$tf"
+        val now = System.currentTimeMillis()
+        chartCache[key]?.let { (ts, cached) ->
+            if (now - ts < chartTtlMs) return cached
+        }
+
+        val (range, interval) = when (tf) {
+            "1D" -> "1d" to "15m"
+            "1W" -> "5d" to "1h"
+            "YTD" -> "ytd" to "1d"
+            "1Y" -> "1y" to "1wk"
+            else -> "1mo" to "1d"
+        }
+
+        val enc = URLEncoder.encode(symbol, "UTF-8")
+        for (host in listOf("query2.finance.yahoo.com", "query1.finance.yahoo.com")) {
+            try {
+                val url = "https://$host/v8/finance/chart/$enc?range=$range&interval=$interval"
+                val json = JSONObject(httpGet(url, 7000))
+                val res = json.optJSONObject("chart")?.optJSONArray("result")?.optJSONObject(0) ?: continue
+                val closeArr = res.optJSONObject("indicators")
+                    ?.optJSONArray("quote")?.optJSONObject(0)
+                    ?.optJSONArray("close") ?: continue
+
+                val values = JSONArray()
+                for (i in 0 until closeArr.length()) {
+                    val v = closeArr.optDouble(i, Double.NaN)
+                    if (!v.isNaN() && v.isFinite() && v > 0.0) values.put(v)
+                }
+
+                val out = JSONObject().apply {
+                    put("symbol", symbol)
+                    put("tf", tf)
+                    put("currency", res.optJSONObject("meta")?.optString("currency", "EUR") ?: "EUR")
+                    put("values", values)
+                }.toString()
+                chartCache[key] = Pair(System.currentTimeMillis(), out)
+                return out
+            } catch (_: Exception) {
+            }
+        }
+        return JSONObject().put("error", "Chart unavailable").toString()
+    }
+}

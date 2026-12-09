@@ -28,3 +28,15 @@ Die App läuft anschließend auf `http://localhost:8080`.
 
 - `GET /api/live` (`?refresh=1` für sofortigen Neuabruf) – Live-Snapshot aller 27 EU-Märkte, 135 Aktien & EZB-FX-Kurse
 - `GET /api/chart?symbol=^BUX.BD&tf=1M` – Echte historische Chartdaten (`1D`, `1W`, `1M`, `YTD`, `1Y`)
+
+## Android APK (direkt über GitHub)
+
+Die App enthält ein vollständiges natives Android-Projekt (`android/`) mit eingebautem Kotlin-Live-Daten-Bridge (`LiveMarketApi.kt` + `WebViewAssetLoader`), sodass alle 27 EU-Märkte inkl. Live-Kurse direkt auf dem Smartphone ohne eigenen Server funktionieren.
+
+- **Fertige APK herunterladen:** Unter **Releases** auf GitHub (`EuroBoerse27-android.apk`).
+- **Selbst bauen (Android SDK + Gradle):**
+  ```bash
+  npm run android:sync
+  gradle -p android assembleRelease
+  ```
+- **Automatischer Build:** `.github/workflows/build-apk.yml` baut bei jedem Push auf `main` eine neue APK und veröffentlicht sie als Release & Workflow-Artifact.

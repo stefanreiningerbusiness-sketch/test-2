@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
+  <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="app-header">
+      <div class="header-top">
+        <div class="brand">
+          <div class="brand-mark">EU27</div>
+          <div>
+            <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
+            <p id="appSubtitle">27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE &amp; Baltikum · 135 Aktien</p>
+          </div>
+        </div>
+
+        <div class="header-controls">
+          <button id="btnLiveRefresh" type="button" class="btn" title="Live-Kurse jetzt neu laden">
+            <span id="liveDot" class="dot"></span>
+            <span id="liveLabel">Lade Live-Daten…</span>
+            <span>↻</span>
+          </button>
+
+          <div class="segmented" aria-label="Anzeigewährung">
+            <button id="btnCurrEUR" type="button" class="active">EUR</button>
+            <button id="btnCurrLocal" type="button">Lokal</button>
+          </div>
+
+          <div class="segmented" aria-label="Sprache">
+            <button id="btnLangDE" type="button" class="active">DE</button>
+            <button id="btnLangEN" type="button">EN</button>
+          </div>
+
+          <button id="btnThemeToggle" type="button" class="btn" aria-label="Theme umschalten">◐ Theme</button>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Hauptnavigation">
+        <button data-tab="markets" class="nav-tab active" id="tabMarkets">27 EU-Märkte</button>
+        <button data-tab="heatmap" class="nav-tab" id="tabHeatmap">EU-Heatmap</button>
+        <button data-tab="screener" class="nav-tab" id="tabScreener">Aktien-Screener (135)</button>
+        <button data-tab="compare" class="nav-tab" id="tabCompare">Index-Vergleich</button>
+        <button data-tab="portfolio" class="nav-tab" id="tabPortfolio">
+          <span>Watchlist &amp; Depot</span>
+          <span id="badgeWatchCount" class="badge tabular">0</span>
+        </button>
+      </nav>
+    </header>
+
+    <section class="kpi-grid" aria-label="EU-27 Marktübersicht">
+      <div class="card">
+        <div class="kpi-label" id="lblEuAvg">EU-27 Ø Tagesperformance</div>
+        <div style="display:flex;align-items:baseline;gap:8px;">
+          <div id="kpiAvgVal" class="kpi-val tabular">--</div>
+          <span id="kpiBreadth" class="kpi-sub tabular">--</span>
+        </div>
+        <div class="breadth-track">
+          <div id="breadthUpBar" class="breadth-up" style="width:50%"></div>
+          <div id="breadthDownBar" class="breadth-down" style="width:50%"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="kpi-label" id="lblTopMarket">Stärkster EU-Markt</div>
+        <div id="kpiTopName" class="kpi-val" style="font-size:16px;">--</div>
+        <div id="kpiTopMeta" class="kpi-sub pos tabular">--</div>
+      </div>
+
+      <div class="card">
+        <div class="kpi-label" id="lblSmallAvg">Kleine &amp; CEE-Märkte Ø</div>
+        <div id="kpiCeeVal" class="kpi-val tabular">--</div>
+        <div class="kpi-sub">HU, RO, HR, SI, BG, SK, EE, LT, LV, CY, MT</div>
+      </div>
+
+      <div class="card">
+        <div class="kpi-label" id="lblCoverage">Abdeckung &amp; Währungen</div>
+        <div class="kpi-val tabular">27 <span style="font-size:13px;font-weight:400;" class="muted">EU-Börsen</span></div>
+        <div class="kpi-sub">21× EUR (inkl. Bulgarien 2026) · 6× Lokal</div>
+      </div>
+    </section>
+
+    <div id="alertBanner" class="card hidden" style="border-color:var(--warning);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;">
+      <div id="alertBannerText" style="font-size:12.5px;font-weight:500;"></div>
+      <button id="btnDismissAlerts" type="button" class="btn">Verstanden</button>
+    </div>
+
+    <!-- VIEW 1: 27 EU MARKETS -->
+    <main id="view-markets" style="display:flex;flex-direction:column;gap:14px;">
+      <section class="card filter-bar">
+        <div class="filter-row">
+          <input id="marketSearch" type="search" class="input input-grow" placeholder="Land, Börse, Index suchen (z. B. Ungarn, BUX, Rumänien, BET, SOFIX, SAX)..." />
+          <select id="marketSort" class="select">
+            <option value="mcap_desc">Marktkapitalisierung ↓</option>
+            <option value="mcap_asc">Kleine Märkte zuerst ↑</option>
+            <option value="chg_desc">Tagesperformance ↓</option>
+            <option value="chg_asc">Tagesperformance ↑</option>
+            <option value="ytd_desc">YTD-Rendite ↓</option>
+            <option value="name_asc">Land A–Z</option>
+          </select>
+          <div class="segmented">
+            <button id="btnViewCards" type="button" class="active">Karten</button>
+            <button id="btnViewTable" type="button">Tabelle</button>
+          </div>
+        </div>
+
+        <div class="pill-group">
+          <span class="pill-label">Region:</span>
+          <button data-region="all" class="pill region-pill active">Alle (27)</button>
+          <button data-region="cee" class="pill region-pill">CEE (8)</button>
+          <button data-region="baltic" class="pill region-pill">Baltikum (3)</button>
+          <button data-region="west" class="pill region-pill">West/DACH (7)</button>
+          <button data-region="south" class="pill region-pill">Süd (6)</button>
+          <button data-region="north" class="pill region-pill">Nordics (3)</button>
+
+          <span class="pill-label" style="margin-left:8px;">Größe:</span>
+          <button data-tier="all" class="pill tier-pill active">Alle</button>
+          <button data-tier="small" class="pill tier-pill">Klein (9)</button>
+          <button data-tier="mid" class="pill tier-pill">Mittel (7)</button>
+          <button data-tier="large" class="pill tier-pill">Groß (11)</button>
+
+          <span class="pill-label" style="margin-left:8px;">Währung:</span>
+          <button data-currfilter="all" class="pill curr-pill active">Alle</button>
+          <button data-currfilter="eur" class="pill curr-pill">Eurozone (21)</button>
+          <button data-currfilter="noneur" class="pill curr-pill">Nicht-EUR (6)</button>
+
+          <button id="btnOnlyOpen" type="button" class="pill" style="margin-left:8px;">● Nur offene Börsen</button>
+        </div>
+      </section>
+
+      <div class="master-detail">
+        <div id="marketsMasterPane" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;font-size:12px;" class="muted">
+            <span id="marketsCountLabel">27 von 27 EU-Märkten</span>
+            <span>Klicken für Chart &amp; Leitwerte</span>
+          </div>
+          <div id="marketsGrid" class="markets-grid"></div>
+          <div id="marketsTableWrap" class="table-wrap hidden">
+            <table>
+              <thead>
+                <tr>
+                  <th>Land / Börse</th>
+                  <th>Index</th>
+                  <th class="num">Stand</th>
+                  <th class="num">Tag %</th>
+                  <th class="num">YTD %</th>
+                  <th class="num">Marktkap.</th>
+                </tr>
+              </thead>
+              <tbody id="marketsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside id="marketDetailPane" class="card detail-panel" aria-label="Börsendetails"></aside>
+      </div>
+    </main>
+
+    <!-- VIEW 2: HEATMAP -->
+    <section id="view-heatmap" class="hidden">
+      <div class="card" style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <h2 style="margin:0;font-size:15px;">EU-27 Performance-Heatmap nach Region</h2>
+            <p class="muted" style="margin:2px 0 0;font-size:12px;">Alle 27 EU-Leitindizes gruppiert nach Region — Klick öffnet Börsendetails</p>
+          </div>
+          <div class="segmented">
+            <button data-hm="day" class="hm-metric-btn active">Tag %</button>
+            <button data-hm="ytd" class="hm-metric-btn">YTD %</button>
+            <button data-hm="div" class="hm-metric-btn">Dividende %</button>
+          </div>
+        </div>
+        <div id="heatmapContainer" style="display:flex;flex-direction:column;gap:16px;"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: SCREENER -->
+    <section id="view-screener" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="card filter-bar">
+        <div class="filter-row">
+          <input id="stockSearch" type="search" class="input input-grow" placeholder="Aktie, Ticker, Land suchen (z. B. OTP, Hidroelectrica, Krka, Shelly, SAP)..." />
+          <select id="screenerCountry" class="select"></select>
+          <select id="screenerSector" class="select"></select>
+          <select id="screenerSort" class="select">
+            <option value="mcap_desc">Marktkap. (EUR) ↓</option>
+            <option value="chg_desc">Tagesgewinner ↓</option>
+            <option value="chg_asc">Tagesverlierer ↑</option>
+            <option value="div_desc">Dividendenrendite ↓</option>
+            <option value="pe_asc">KGV günstigste ↑</option>
+          </select>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
+          <span id="screenerCount" class="muted">135 / 135 Aktien</span>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button data-stier="all" class="pill stier-btn active">Alle Größen</button>
+            <button data-stier="small" class="pill stier-btn">Nur kleine EU-Märkte (45)</button>
+            <button data-stier="cee_baltic" class="pill stier-btn">Nur CEE &amp; Baltikum (55)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Aktie</th>
+              <th>Land / Börse</th>
+              <th>Sektor</th>
+              <th class="num">Kurs</th>
+              <th class="num">Tag %</th>
+              <th class="num">KGV</th>
+              <th class="num">Div. %</th>
+              <th class="num">Marktkap.</th>
+              <th class="num">Aktion</th>
+            </tr>
+          </thead>
+          <tbody id="screenerTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- VIEW 4: COMPARE -->
+    <section id="view-compare" class="hidden">
+      <div class="card" style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <h2 style="margin:0;font-size:15px;">EU-Index-Vergleich (Normiert auf 100)</h2>
+            <p class="muted" style="margin:2px 0 0;font-size:12px;">Vergleiche bis zu 6 EU-Leitindizes gleichzeitig — z. B. DAX vs. BUX (Ungarn) vs. BET (Rumänien)</p>
+          </div>
+          <div class="segmented">
+            <button data-ctf="1W" class="ctf-btn">1W</button>
+            <button data-ctf="1M" class="ctf-btn">1M</button>
+            <button data-ctf="YTD" class="ctf-btn active">YTD</button>
+            <button data-ctf="1Y" class="ctf-btn">1J</button>
+          </div>
+        </div>
+
+        <div id="compareChips" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+
+        <div class="chart-box-lg">
+          <canvas id="compareCanvas"></canvas>
+          <div id="compareTooltip" class="chart-tooltip hidden"></div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+          <span class="muted" style="font-size:12px;">Presets:</span>
+          <button data-preset="cee_vs_dax" class="btn preset-btn">DAX vs. HU / RO / PL / SI</button>
+          <button data-preset="baltic" class="btn preset-btn">Baltikum vs. Nordics</button>
+          <button data-preset="small_eu" class="btn preset-btn">Kleine EU-Börsen (BG/HR/SK/CY/MT)</button>
+          <button data-preset="core_eu" class="btn preset-btn">EU-Schwergewichte (DE/FR/NL/IT/ES)</button>
+        </div>
+
+        <div id="comparePicker" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 5: PORTFOLIO & WATCHLIST -->
+    <section id="view-portfolio" class="hidden">
+      <div class="portfolio-grid">
+        <div class="card" style="display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0;font-size:15px;">EU-Multi-Währungs-Demodepot</h2>
+              <p class="muted" style="margin:2px 0 0;font-size:12px;">Automatische EUR-Umrechnung aller 7 EU-Währungen &amp; Jahres-Dividendenrechner</p>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button id="btnExportCsv" type="button" class="btn">⬇ CSV-Export</button>
+              <button id="btnResetPortfolio" type="button" class="btn">Reset</button>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;">
+            <div class="metric-box">
+              <div class="kpi-label">Depotwert (EUR)</div>
+              <div id="portTotalEur" class="tabular" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
+            </div>
+            <div class="metric-box">
+              <div class="kpi-label">Gewinn / Verlust</div>
+              <div id="portPnlEur" class="tabular" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
+            </div>
+            <div class="metric-box">
+              <div class="kpi-label">Jahres-Dividende (Est.)</div>
+              <div id="portDivEur" class="tabular pos" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
+            </div>
+            <div class="metric-box">
+              <div class="kpi-label">EU-Länder</div>
+              <div id="portCountryCount" class="tabular" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
+              <span>Länder- &amp; Währungsallokation (EUR-Basis)</span>
+              <span>FX live umgerechnet</span>
+            </div>
+            <div id="portAllocBar" class="alloc-bar"></div>
+            <div id="portAllocLegend" class="alloc-legend"></div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Titel</th>
+                  <th class="num">Stück</th>
+                  <th class="num">Kurs</th>
+                  <th class="num">Wert (EUR)</th>
+                  <th class="num">G/V</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="portfolioBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <!-- Live EU-7 FX Converter -->
+          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <h2 style="margin:0;font-size:15px;">EU-7 Währungsrechner (EZB-Live)</h2>
+              <span id="fxConvDate" class="muted" style="font-size:11.5px;">EZB-Kurs</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="fxAmount" type="number" min="0" step="10" value="1000" class="input tabular" style="width:110px;" />
+              <select id="fxFrom" class="select">
+                <option value="EUR" selected>EUR (€)</option>
+                <option value="HUF">HUF (Ft)</option>
+                <option value="RON">RON</option>
+                <option value="PLN">PLN (zł)</option>
+                <option value="CZK">CZK (Kč)</option>
+                <option value="SEK">SEK (kr)</option>
+                <option value="DKK">DKK (kr)</option>
+              </select>
+              <span class="muted">→</span>
+              <select id="fxTo" class="select">
+                <option value="EUR">EUR (€)</option>
+                <option value="HUF" selected>HUF (Ft)</option>
+                <option value="RON">RON</option>
+                <option value="PLN">PLN (zł)</option>
+                <option value="CZK">CZK (Kč)</option>
+                <option value="SEK">SEK (kr)</option>
+                <option value="DKK">DKK (kr)</option>
+              </select>
+            </div>
+            <div id="fxResult" class="tabular" style="font-size:16px;font-weight:650;">--</div>
+          </div>
+
+          <!-- Active Price Alerts -->
+          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <h2 style="margin:0;font-size:15px;">Aktive Kursalarme</h2>
+              <span id="alertsSubCount" class="muted" style="font-size:12px;">0 Alarme</span>
+            </div>
+            <div id="alertsListContainer" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+
+          <!-- Watchlist -->
+          <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <h2 style="margin:0;font-size:15px;">Meine Watchlist</h2>
+              <span id="watchlistSubCount" class="muted" style="font-size:12px;">0 Einträge</span>
+            </div>
+            <div id="watchlistContainer" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>EuroBörse 27 v1.1 · Alle 27 EU-Mitgliedstaaten (inkl. Euro-Beitritt Bulgariens seit 01.01.2026)</span>
+      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-Kurse &amp; Charts) · EZB/Frankfurter (Live-FX) · optional EODHD API</span>
+    </footer>
+  </div>
+
+  <!-- Trade / Stock Modal -->
+  <div id="tradeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
+        <div>
+          <div id="modalStockBadge" class="muted" style="font-size:12px;"></div>
+          <h3 id="modalStockTitle" style="margin:2px 0 0;font-size:17px;"></h3>
+        </div>
+        <button id="btnCloseModal" type="button" class="btn">✕</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:12px;">
+        <div class="metric-box"><div class="muted">Kurs</div><div id="modalPrice" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
+        <div class="metric-box"><div class="muted">KGV / Div.</div><div id="modalMetrics" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
+        <div class="metric-box"><div class="muted">Marktkap.</div><div id="modalMcap" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
+      </div>
+
+      <div class="chart-box" style="height:130px;">
+        <canvas id="modalChartCanvas"></canvas>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;">
+          <label for="modalQty" class="muted">Stückzahl für Demodepot:</label>
+          <input id="modalQty" type="number" min="1" step="1" value="10" class="input tabular" style="width:100px;text-align:right;" />
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;">
+          <span class="muted">Orderwert (EUR):</span>
+          <strong id="modalOrderEur" class="tabular"></strong>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button id="btnModalBuy" type="button" class="btn btn-primary" style="flex:1;padding:9px 12px;">Ins Demodepot kaufen</button>
+          <button id="btnModalWatch" type="button" class="btn" style="padding:9px 12px;">★ Watchlist</button>
+        </div>
+      </div>
+
+      <!-- Price Alert Creator -->
+      <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div class="muted" style="font-size:12px;font-weight:500;">Kursalarm setzen (Lokalwährung):</div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select id="modalAlertDir" class="select" style="font-size:12px;">
+            <option value="above">Über ≥</option>
+            <option value="below">Unter ≤</option>
+          </select>
+          <input id="modalAlertTarget" type="number" step="0.01" class="input tabular" style="flex:1;font-size:12px;" placeholder="Zielkurs" />
+          <button id="btnAddAlert" type="button" class="btn">🔔 Alarm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

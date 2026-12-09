@@ -84,6 +84,11 @@
       </div>
     </section>
 
+    <div id="alertBanner" class="card hidden" style="border-color:var(--warning);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;">
+      <div id="alertBannerText" style="font-size:12.5px;font-weight:500;"></div>
+      <button id="btnDismissAlerts" type="button" class="btn">Verstanden</button>
+    </div>
+
     <!-- VIEW 1: 27 EU MARKETS -->
     <main id="view-markets" style="display:flex;flex-direction:column;gap:14px;">
       <section class="card filter-bar">
@@ -122,6 +127,8 @@
           <button data-currfilter="all" class="pill curr-pill active">Alle</button>
           <button data-currfilter="eur" class="pill curr-pill">Eurozone (21)</button>
           <button data-currfilter="noneur" class="pill curr-pill">Nicht-EUR (6)</button>
+
+          <button id="btnOnlyOpen" type="button" class="pill" style="margin-left:8px;">● Nur offene Börsen</button>
         </div>
       </section>
 
@@ -255,15 +262,18 @@
     <section id="view-portfolio" class="hidden">
       <div class="portfolio-grid">
         <div class="card" style="display:flex;flex-direction:column;gap:14px;">
-          <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;flex-wrap:wrap;">
             <div>
               <h2 style="margin:0;font-size:15px;">EU-Multi-Währungs-Demodepot</h2>
-              <p class="muted" style="margin:2px 0 0;font-size:12px;">Automatische EUR-Umrechnung aller 7 EU-Währungen (EUR, HUF, RON, PLN, CZK, SEK, DKK)</p>
+              <p class="muted" style="margin:2px 0 0;font-size:12px;">Automatische EUR-Umrechnung aller 7 EU-Währungen &amp; Jahres-Dividendenrechner</p>
             </div>
-            <button id="btnResetPortfolio" type="button" class="btn">Reset</button>
+            <div style="display:flex;gap:6px;">
+              <button id="btnExportCsv" type="button" class="btn">⬇ CSV-Export</button>
+              <button id="btnResetPortfolio" type="button" class="btn">Reset</button>
+            </div>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;">
             <div class="metric-box">
               <div class="kpi-label">Depotwert (EUR)</div>
               <div id="portTotalEur" class="tabular" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
@@ -271,6 +281,10 @@
             <div class="metric-box">
               <div class="kpi-label">Gewinn / Verlust</div>
               <div id="portPnlEur" class="tabular" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
+            </div>
+            <div class="metric-box">
+              <div class="kpi-label">Jahres-Dividende (Est.)</div>
+              <div id="portDivEur" class="tabular pos" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
             </div>
             <div class="metric-box">
               <div class="kpi-label">EU-Länder</div>
@@ -304,18 +318,61 @@
           </div>
         </div>
 
-        <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <h2 style="margin:0;font-size:15px;">Meine Watchlist</h2>
-            <span id="watchlistSubCount" class="muted" style="font-size:12px;">0 Einträge</span>
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <!-- Live EU-7 FX Converter -->
+          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <h2 style="margin:0;font-size:15px;">EU-7 Währungsrechner (EZB-Live)</h2>
+              <span id="fxConvDate" class="muted" style="font-size:11.5px;">EZB-Kurs</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="fxAmount" type="number" min="0" step="10" value="1000" class="input tabular" style="width:110px;" />
+              <select id="fxFrom" class="select">
+                <option value="EUR" selected>EUR (€)</option>
+                <option value="HUF">HUF (Ft)</option>
+                <option value="RON">RON</option>
+                <option value="PLN">PLN (zł)</option>
+                <option value="CZK">CZK (Kč)</option>
+                <option value="SEK">SEK (kr)</option>
+                <option value="DKK">DKK (kr)</option>
+              </select>
+              <span class="muted">→</span>
+              <select id="fxTo" class="select">
+                <option value="EUR">EUR (€)</option>
+                <option value="HUF" selected>HUF (Ft)</option>
+                <option value="RON">RON</option>
+                <option value="PLN">PLN (zł)</option>
+                <option value="CZK">CZK (Kč)</option>
+                <option value="SEK">SEK (kr)</option>
+                <option value="DKK">DKK (kr)</option>
+              </select>
+            </div>
+            <div id="fxResult" class="tabular" style="font-size:16px;font-weight:650;">--</div>
           </div>
-          <div id="watchlistContainer" style="display:flex;flex-direction:column;gap:8px;"></div>
+
+          <!-- Active Price Alerts -->
+          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <h2 style="margin:0;font-size:15px;">Aktive Kursalarme</h2>
+              <span id="alertsSubCount" class="muted" style="font-size:12px;">0 Alarme</span>
+            </div>
+            <div id="alertsListContainer" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+
+          <!-- Watchlist -->
+          <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <h2 style="margin:0;font-size:15px;">Meine Watchlist</h2>
+              <span id="watchlistSubCount" class="muted" style="font-size:12px;">0 Einträge</span>
+            </div>
+            <div id="watchlistContainer" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
         </div>
       </div>
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 · Alle 27 EU-Mitgliedstaaten (inkl. Euro-Beitritt Bulgariens seit 01.01.2026)</span>
+      <span>EuroBörse 27 v1.1 · Alle 27 EU-Mitgliedstaaten (inkl. Euro-Beitritt Bulgariens seit 01.01.2026)</span>
       <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-Kurse &amp; Charts) · EZB/Frankfurter (Live-FX) · optional EODHD API</span>
     </footer>
   </div>
@@ -353,6 +410,19 @@
         <div style="display:flex;gap:8px;">
           <button id="btnModalBuy" type="button" class="btn btn-primary" style="flex:1;padding:9px 12px;">Ins Demodepot kaufen</button>
           <button id="btnModalWatch" type="button" class="btn" style="padding:9px 12px;">★ Watchlist</button>
+        </div>
+      </div>
+
+      <!-- Price Alert Creator -->
+      <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div class="muted" style="font-size:12px;font-weight:500;">Kursalarm setzen (Lokalwährung):</div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select id="modalAlertDir" class="select" style="font-size:12px;">
+            <option value="above">Über ≥</option>
+            <option value="below">Unter ≤</option>
+          </select>
+          <input id="modalAlertTarget" type="number" step="0.01" class="input tabular" style="flex:1;font-size:12px;" placeholder="Zielkurs" />
+          <button id="btnAddAlert" type="button" class="btn">🔔 Alarm</button>
         </div>
       </div>
     </div>
