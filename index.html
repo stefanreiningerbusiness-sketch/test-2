@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
   <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
-  <link rel="stylesheet" href="./styles.css?v=1.7.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.8.0" />
 </head>
 <body>
   <div class="container">
@@ -16,9 +16,9 @@
           <div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
-              <span class="tag" style="color:var(--primary);font-weight:600;">v1.7</span>
+              <span class="tag" style="color:var(--primary);font-weight:600;">v1.8</span>
             </div>
-            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · Pivots, ATR/CRV, MACD, EMA-50 &amp; SMA-180</p>
+            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · Fibonacci, Kerzenmuster, Pivots, ATR/CRV &amp; Stresstest</p>
           </div>
         </div>
 
@@ -229,6 +229,7 @@
             <span id="screenerCount" class="muted">-- Aktien</span>
             <span id="screenerLiveBadge" class="tag tabular">Live: --</span>
             <button id="btnScreenerLoadAllLive" type="button" class="btn" style="padding:3px 8px;font-size:11.5px;">⚡ Alle Live laden</button>
+            <button id="btnScreenerCsv" type="button" class="btn" style="padding:3px 8px;font-size:11.5px;" title="Aktuelle Screener-Treffer als CSV exportieren">⬇ CSV</button>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             <button data-stier="all" class="pill stier-btn active">Alle Größen</button>
@@ -369,6 +370,19 @@
 
           <div id="portfolioRiskBox" class="metric-box tabular" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;"></div>
 
+          <div class="metric-box" style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+              <strong>🧪 Depot-Stresstest (Was-wäre-wenn)</strong>
+              <div class="stress-controls">
+                <button type="button" data-stress="crash15" class="pill stress-btn active" style="padding:2px 7px;">Crash −15%</button>
+                <button type="button" data-stress="cee_rally" class="pill stress-btn" style="padding:2px 7px;">CEE-Rally +15%</button>
+                <button type="button" data-stress="fx_eur_up" class="pill stress-btn" style="padding:2px 7px;">EUR +10% FX</button>
+                <button type="button" data-stress="rate_hike" class="pill stress-btn" style="padding:2px 7px;">Zins-Schock</button>
+              </div>
+            </div>
+            <div id="portfolioStressBox" class="tabular" style="font-size:12px;"></div>
+          </div>
+
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
               <span>EU-Dividenden-Quartalskalender (Est. HV-Saison)</span>
@@ -445,11 +459,15 @@
           </div>
 
           <!-- Watchlist -->
-          <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
               <h2 style="margin:0;font-size:15px;">Meine Watchlist</h2>
-              <span id="watchlistSubCount" class="muted" style="font-size:12px;">0 Einträge</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span id="watchlistSubCount" class="muted" style="font-size:12px;">0 Einträge</span>
+                <button id="btnCompareWatchlist" type="button" class="btn" style="padding:3px 7px;font-size:11px;" title="Top-6 Watchlist-Aktien im Vergleichschart öffnen">⇄ Vergleichen</button>
+              </div>
             </div>
+            <div id="watchlistStatsBar" class="risk-strip tabular" style="font-size:11.5px;"></div>
             <div id="watchlistContainer" style="display:flex;flex-direction:column;gap:8px;"></div>
           </div>
         </div>
@@ -457,8 +475,8 @@
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 v1.7 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
-      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Pivots, ATR-14, MACD, EMA-50 &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
+      <span>EuroBörse 27 v1.8 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
+      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Fibonacci, Kerzenmuster, Pivots, ATR-14, MACD, EMA-50 &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
     </footer>
   </div>
 
@@ -497,7 +515,9 @@
           <button id="btnModalSma180" type="button" class="pill sma180-pill active" style="padding:3px 6px;">SMA-180</button>
           <button id="btnModalBb" type="button" class="pill bb-pill active" style="padding:3px 6px;">BB(20)</button>
           <button id="btnModalPivots" type="button" class="pill pivots-pill active" style="padding:3px 6px;">Pivots</button>
+          <button id="btnModalFib" type="button" class="pill fib-pill" style="padding:3px 6px;">Fib</button>
           <button id="btnModalMacd" type="button" class="pill macd-pill active" style="padding:3px 6px;">MACD</button>
+          <button id="btnExportModalPng" type="button" class="btn" style="padding:3px 6px;font-size:11px;" title="Chart als PNG-Bild speichern">📷</button>
           <div class="segmented">
             <button data-mtype="line" class="mtype-btn">Linie</button>
             <button data-mtype="candle" class="mtype-btn active">Kerzen</button>
@@ -505,7 +525,10 @@
         </div>
       </div>
 
-      <div id="modalSmaInfo" class="muted tabular" style="font-size:11.5px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;"></div>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
+        <div id="modalSmaInfo" class="muted tabular" style="font-size:11.5px;display:flex;flex-wrap:wrap;gap:8px;"></div>
+        <div id="modalPatternBadge"></div>
+      </div>
 
       <div class="chart-box" style="height:185px;">
         <canvas id="modalChartCanvas"></canvas>
@@ -592,6 +615,6 @@
 
   <div id="swipeToast" class="swipe-toast" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=1.7.0"></script>
+  <script type="module" src="./app.js?v=1.8.0"></script>
 </body>
 </html>

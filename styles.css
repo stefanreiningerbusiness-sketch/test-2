@@ -829,5 +829,28 @@ tbody tr:hover { background: var(--surface-subtle); }
   background: var(--success);
 }
 
+.fib-pill.active {
+  background: #ca8a04;
+  color: #ffffff;
+}
+
+.pattern-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.stress-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
 
 

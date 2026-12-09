@@ -46,7 +46,9 @@ const state = {
   showSma180: true,
   showBb: true,
   showPivots: true,
+  showFib: false,
   showMacd: true,
+  stressScenario: 'crash15',
   modalTf: '1M',
   modalChartType: 'candle',
   heatmapMode: 'countries',
@@ -424,6 +426,136 @@ function calcPearsonCorr(arrA, arrB) {
   return denom > 0 ? Math.max(-1, Math.min(1, num / denom)) : 0;
 }
 
+// Fibonacci Retracement Levels (23.6%, 38.2%, 50%, 61.8%, 78.6%)
+function calcFibLevels(candles) {
+  if (!Array.isArray(candles) || candles.length < 4) return null;
+  const high = Math.max(...candles.map(c => c.h));
+  const low = Math.min(...candles.map(c => c.l));
+  const span = high - low;
+  if (span <= 0) return null;
+  const ratios = [
+    { r: 0.236, label: '23,6%' },
+    { r: 0.382, label: '38,2%' },
+    { r: 0.500, label: '50,0%' },
+    { r: 0.618, label: '61,8% ★' },
+    { r: 0.786, label: '78,6%' }
+  ];
+  return {
+    high,
+    low,
+    levels: ratios.map(item => ({
+      ratio: item.r,
+      label: item.label,
+      price: high - span * item.r
+    }))
+  };
+}
+
+// Automated Japanese Candlestick Pattern Scanner
+function detectCandlePattern(candles) {
+  if (!Array.isArray(candles) || candles.length < 3) return null;
+  const c0 = candles[candles.length - 1];
+  const c1 = candles[candles.length - 2];
+  const c2 = candles[candles.length - 3];
+
+  const body = (c) => Math.abs(c.c - c.o);
+  const range = (c) => Math.max(0.00001, c.h - c.l);
+  const isUp = (c) => c.c > c.o;
+  const isDn = (c) => c.c < c.o;
+
+  // 3 White Soldiers / 3 Black Crows
+  if (isUp(c2) && isUp(c1) && isUp(c0) && c1.c > c2.c && c0.c > c1.c && body(c0) > range(c0) * 0.45 && body(c1) > range(c1) * 0.45) {
+    return { name: '3 White Soldiers', bias: 'pos', icon: '▲', desc: 'Starker bullischer Aufwärtsschub' };
+  }
+  if (isDn(c2) && isDn(c1) && isDn(c0) && c1.c < c2.c && c0.c < c1.c && body(c0) > range(c0) * 0.45 && body(c1) > range(c1) * 0.45) {
+    return { name: '3 Black Crows', bias: 'neg', icon: '▼', desc: 'Anhaltender bärischer Verkaufsdruck' };
+  }
+
+  // Bullish / Bearish Engulfing
+  if (isDn(c1) && isUp(c0) && c0.o <= c1.c && c0.c >= c1.o && body(c0) > body(c1) * 1.05) {
+    return { name: 'Bullish Engulfing', bias: 'pos', icon: '▲', desc: 'Bullische Trendwende-Kerze' };
+  }
+  if (isUp(c1) && isDn(c0) && c0.o >= c1.c && c0.c <= c1.o && body(c0) > body(c1) * 1.05) {
+    return { name: 'Bearish Engulfing', bias: 'neg', icon: '▼', desc: 'Bärisches Umkehrsignal' };
+  }
+
+  // Morning Star / Evening Star
+  if (isDn(c2) && body(c1) < range(c1) * 0.35 && isUp(c0) && c0.c > (c2.o + c2.c) / 2) {
+    return { name: 'Morning Star', bias: 'pos', icon: '▲', desc: '3-Kerzen Bodenbildung (bullisch)' };
+  }
+  if (isUp(c2) && body(c1) < range(c1) * 0.35 && isDn(c0) && c0.c < (c2.o + c2.c) / 2) {
+    return { name: 'Evening Star', bias: 'neg', icon: '▼', desc: '3-Kerzen Topbildung (bärisch)' };
+  }
+
+  // Hammer / Shooting Star / Doji on latest candle
+  const b0 = body(c0);
+  const r0 = range(c0);
+  const upperWick = c0.h - Math.max(c0.o, c0.c);
+  const lowerWick = Math.min(c0.o, c0.c) - c0.l;
+  if (b0 <= r0 * 0.12) {
+    return { name: 'Doji', bias: 'muted', icon: '◆', desc: 'Unentschlossenheit / möglicher Wendepunkt' };
+  }
+  if (lowerWick >= b0 * 2.0 && upperWick <= b0 * 0.6) {
+    return { name: 'Hammer', bias: 'pos', icon: '▲', desc: 'Käufer verteidigen Tiefs (bullisch)' };
+  }
+  if (upperWick >= b0 * 2.0 && lowerWick <= b0 * 0.6) {
+    return { name: 'Shooting Star', bias: 'neg', icon: '▼', desc: 'Abweisung am Hoch (bärisch)' };
+  }
+  return null;
+}
+
+function renderPatternBadgeHtml(pattern) {
+  if (!pattern) return '';
+  return `<span class="pattern-badge ${pattern.bias}" title="${pattern.desc}">${pattern.icon} Muster: ${pattern.name}</span>`;
+}
+
+// TradingView / stock3 Chart PNG Screenshot Export
+function exportChartPng(mainCanvas, macdCanvas, title, subtitle) {
+  if (!mainCanvas || !mainCanvas.width || !mainCanvas.height) return;
+  const includeMacd = !!(state.showMacd && macdCanvas && macdCanvas.width && macdCanvas.height);
+  const headerH = 44;
+  const footerH = 22;
+  const pad = 14;
+  const dpr = window.devicePixelRatio || 1;
+  const contentW = mainCanvas.width;
+  const mainH = mainCanvas.height;
+  const macdH = includeMacd ? macdCanvas.height : 0;
+
+  const out = document.createElement('canvas');
+  out.width = contentW + pad * 2 * dpr;
+  out.height = Math.round((headerH + footerH + pad * 2) * dpr + mainH + (includeMacd ? macdH + 8 * dpr : 0));
+  const ctx = out.getContext('2d');
+
+  ctx.fillStyle = cssVar('--surface') || (state.theme === 'dark' ? '#0f172a' : '#ffffff');
+  ctx.fillRect(0, 0, out.width, out.height);
+
+  ctx.fillStyle = cssVar('--fg') || (state.theme === 'dark' ? '#f8fafc' : '#0f172a');
+  ctx.font = `bold ${Math.round(14 * dpr)}px sans-serif`;
+  ctx.fillText(title, pad * dpr, (pad + 15) * dpr);
+
+  ctx.fillStyle = cssVar('--muted') || '#64748b';
+  ctx.font = `${Math.round(11 * dpr)}px sans-serif`;
+  ctx.fillText(subtitle, pad * dpr, (pad + 33) * dpr);
+
+  const chartY = Math.round((pad + headerH) * dpr);
+  ctx.drawImage(mainCanvas, pad * dpr, chartY);
+
+  if (includeMacd) {
+    ctx.drawImage(macdCanvas, pad * dpr, chartY + mainH + 8 * dpr);
+  }
+
+  ctx.fillStyle = cssVar('--muted') || '#64748b';
+  ctx.font = `${Math.round(10 * dpr)}px sans-serif`;
+  ctx.fillText(`EuroBörse 27 v1.8 · ${new Date().toLocaleString('de-DE')}`, pad * dpr, out.height - 8 * dpr);
+
+  const a = document.createElement('a');
+  const slug = title.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase().slice(0, 36);
+  a.href = out.toDataURL('image/png');
+  a.download = `euroboerse27-${slug}-${new Date().toISOString().slice(0, 10)}.png`;
+  a.click();
+  showSwipeToast('Chart als PNG gespeichert ✓');
+}
+
 // Price Alerts Engine
 function checkAlerts() {
   const triggered = [];
@@ -792,7 +924,44 @@ function drawPivotLines(ctx, pivots, padL, plotW, padT, plotH, yOf) {
   ctx.restore();
 }
 
-function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null, sma180Series = null, bb = null, ema50Series = null, pivots = null) {
+function drawFibLines(ctx, fib, padL, plotW, padT, plotH, yOf) {
+  if (!fib || !Array.isArray(fib.levels)) return;
+  const goldClr = state.theme === 'dark' ? '#facc15' : '#ca8a04';
+  const softClr = state.theme === 'dark' ? '#eab308' : '#a16207';
+  ctx.save();
+  ctx.font = '9.5px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  // Subtle golden pocket band between 50% and 61.8%
+  const lv50 = fib.levels.find(l => l.ratio === 0.5);
+  const lv618 = fib.levels.find(l => l.ratio === 0.618);
+  if (lv50 && lv618) {
+    const y50 = yOf(lv50.price), y618 = yOf(lv618.price);
+    ctx.fillStyle = goldClr;
+    ctx.globalAlpha = 0.08;
+    ctx.fillRect(padL, Math.min(y50, y618), plotW, Math.abs(y618 - y50));
+  }
+  fib.levels.forEach(lv => {
+    const y = yOf(lv.price);
+    if (y < padT - 2 || y > padT + plotH + 2) return;
+    const isGolden = lv.ratio === 0.618;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.strokeStyle = isGolden ? goldClr : softClr;
+    ctx.globalAlpha = isGolden ? 0.68 : 0.35;
+    ctx.lineWidth = isGolden ? 1.2 : 0.85;
+    ctx.setLineDash([2, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = isGolden ? 0.92 : 0.7;
+    ctx.fillStyle = isGolden ? goldClr : softClr;
+    ctx.fillText(`Fib ${lv.label}`, padL + plotW - 4, y - 5);
+  });
+  ctx.restore();
+}
+
+function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null, sma180Series = null, bb = null, ema50Series = null, pivots = null, fib = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height || !data.length) return;
@@ -837,6 +1006,7 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
       ctx.fillText(fmtNum(val, val >= 1000 ? 0 : 1), padL + plotW + 6, y);
     }
 
+    drawFibLines(ctx, fib, padL, plotW, padT, plotH, yOf);
     drawPivotLines(ctx, pivots, padL, plotW, padT, plotH, yOf);
 
     if (bb && bb.upper.length === data.length) {
@@ -965,8 +1135,8 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
   );
 }
 
-// TradingView-Style Japanese Candlestick Chart + Volume Histogram + EMA-50 + SMA-180 + Bollinger Bands + Pivots + 2D Crosshair
-function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null, sma180Series = null, bb = null, ema50Series = null, pivots = null) {
+// TradingView-Style Japanese Candlestick Chart + Volume Histogram + EMA-50 + SMA-180 + Bollinger Bands + Pivots + Fibonacci + 2D Crosshair
+function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null, sma180Series = null, bb = null, ema50Series = null, pivots = null, fib = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height || !candles.length) return;
@@ -1033,6 +1203,7 @@ function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null
       ctx.fillText(fmtNum(val, val >= 1000 ? 0 : 1), padL + plotW + 6, y);
     }
 
+    drawFibLines(ctx, fib, padL, plotW, padT, plotH - volZoneH * 0.35, yOf);
     drawPivotLines(ctx, pivots, padL, plotW, padT, plotH - volZoneH * 0.35, yOf);
 
     // TradingView Volume Histogram (bottom 22% translucent bars)
@@ -1647,6 +1818,8 @@ function renderMarketDetail() {
   const bbData = state.showBb ? bbCalc : null;
   const pivotsCalc = calcPivotLevels(candles);
   const pivotsData = state.showPivots ? pivotsCalc : null;
+  const fibData = state.showFib ? calcFibLevels(candles) : null;
+  const pattern = detectCandlePattern(candles);
   const risk = calcRiskMetrics(candles);
   const rating = calcTechnicalRating(closeVals, sma180, ema50All);
   const lastClose = closeVals[closeVals.length - 1] || m.indexValue;
@@ -1684,9 +1857,12 @@ function renderMarketDetail() {
           <span style="font-weight:600;font-size:13px;" class="${pctClass(m.changePct)}">${fmtPct(m.changePct)} (1T)</span>
         </div>
       </div>
-      <div class="segmented">
-        <button data-dtype="line" class="dtype-btn ${state.detailChartType === 'line' ? 'active' : ''}">Linie</button>
-        <button data-dtype="candle" class="dtype-btn ${state.detailChartType === 'candle' ? 'active' : ''}">Kerzen</button>
+      <div style="display:flex;align-items:center;gap:5px;">
+        <button id="btnExportDetailPng" type="button" class="btn" style="padding:4px 7px;font-size:11.5px;" title="Chart als PNG-Bild speichern">📷 PNG</button>
+        <div class="segmented">
+          <button data-dtype="line" class="dtype-btn ${state.detailChartType === 'line' ? 'active' : ''}">Linie</button>
+          <button data-dtype="candle" class="dtype-btn ${state.detailChartType === 'candle' ? 'active' : ''}">Kerzen</button>
+        </div>
       </div>
     </div>
 
@@ -1708,15 +1884,17 @@ function renderMarketDetail() {
         <button id="btnToggleSma180" type="button" class="pill sma180-pill ${state.showSma180 ? 'active' : ''}" style="padding:3px 6px;">SMA-180</button>
         <button id="btnToggleBb" type="button" class="pill bb-pill ${state.showBb ? 'active' : ''}" style="padding:3px 6px;">BB(20)</button>
         <button id="btnTogglePivots" type="button" class="pill pivots-pill ${state.showPivots ? 'active' : ''}" style="padding:3px 6px;">Pivots</button>
+        <button id="btnToggleFib" type="button" class="pill fib-pill ${state.showFib ? 'active' : ''}" style="padding:3px 6px;">Fib</button>
         <button id="btnToggleMacd" type="button" class="pill macd-pill ${state.showMacd ? 'active' : ''}" style="padding:3px 6px;">MACD</button>
       </div>
     </div>
 
-    <div class="tabular muted" style="font-size:11.5px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;">
+    <div class="tabular muted" style="font-size:11.5px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
       <span>SMA-180: <strong style="color:${state.theme === 'dark' ? '#60a5fa' : '#2563eb'};">${fmtIndex(lastSma180)}</strong> (<span class="${pctClass(sma180DiffPct)}">${fmtPct(sma180DiffPct)}</span>)</span>
       ${bbCalc ? `<span>BB: <strong style="color:${state.theme === 'dark' ? '#2dd4bf' : '#0d9488'};">${bbCalc.posLabel} (${fmtNum(bbCalc.pctB, 0)}%)</strong></span>` : ''}
       <span>RSI-14: <strong class="${rsiCls}">${fmtNum(rsi, 0)} (${rsiLabel})</strong></span>
       <span>H ${fmtIndex(highVal)} / T ${fmtIndex(lowVal)} (${fmtPct(periodPct)})</span>
+      ${renderPatternBadgeHtml(pattern)}
     </div>
 
     <div class="chart-box" style="height:220px;">
@@ -1765,6 +1943,14 @@ function renderMarketDetail() {
 
   document.getElementById('btnPrevMarket').onclick = () => stepSelectedMarket(-1);
   document.getElementById('btnNextMarket').onclick = () => stepSelectedMarket(1);
+  document.getElementById('btnExportDetailPng').onclick = () => {
+    exportChartPng(
+      document.getElementById('detailChartCanvas'),
+      document.getElementById('detailMacdCanvas'),
+      `${countryName(m)} · ${m.indexName} (${state.detailTf})`,
+      `${fmtIndex(m.indexValue)} (${fmtPct(m.changePct)}) · SMA-180: ${fmtIndex(lastSma180)} · RSI-14: ${fmtNum(rsi, 0)}`
+    );
+  };
   document.getElementById('btnAddToCompare').onclick = () => {
     state.compareMode = 'indices';
     if (!state.compareCodes.includes(m.code)) {
@@ -1791,6 +1977,10 @@ function renderMarketDetail() {
   };
   document.getElementById('btnTogglePivots').onclick = () => {
     state.showPivots = !state.showPivots;
+    renderMarketDetail();
+  };
+  document.getElementById('btnToggleFib').onclick = () => {
+    state.showFib = !state.showFib;
     renderMarketDetail();
   };
   document.getElementById('btnToggleMacd').onclick = () => {
@@ -1827,9 +2017,9 @@ function renderMarketDetail() {
     const canvas = document.getElementById('detailChartCanvas');
     const tip = document.getElementById('detailChartTooltip');
     if (state.detailChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries, sma180Series, bbData, ema50Series, pivotsData);
+      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries, sma180Series, bbData, ema50Series, pivotsData, fibData);
     } else {
-      drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries, sma180Series, bbData, ema50Series, pivotsData);
+      drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries, sma180Series, bbData, ema50Series, pivotsData, fibData);
     }
     if (state.showMacd && rating.macdObj) {
       drawMacdChart(document.getElementById('detailMacdCanvas'), rating.macdObj, document.getElementById('detailMacdLabel'));
@@ -2168,6 +2358,28 @@ function initScreenerDropdowns() {
     [...new Set(ALL_STOCKS.map(s => s.s))].sort().map(s => `<option value="${s}">${s}</option>`).join('');
 }
 
+let lastScreenerList = [];
+function exportScreenerCsv() {
+  const rows = lastScreenerList.length ? lastScreenerList : ALL_STOCKS;
+  const header = ['Ticker', 'Name', 'Land', 'Index', 'Sektor', 'Währung', 'Kurs', 'Tag_%', 'KGV', 'KBV', 'Graham_KGVxKBV', 'Div_%', 'Marktkap_MrdEUR'];
+  const lines = [header.join(';')];
+  rows.forEach(st => {
+    const m = MARKET_BY_CODE[st.marketCode];
+    lines.push([
+      st.t, `"${st.n}"`, m ? m.nameDE : st.marketCode, m ? m.indexName : '', st.s, st.currency,
+      st.p.toFixed(3), st.c.toFixed(2), st.pe.toFixed(1), st.pb.toFixed(2), (st.pe * st.pb).toFixed(1), st.d.toFixed(1), st.m.toFixed(2)
+    ].join(';'));
+  });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `euroboerse27-screener-${rows.length}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showSwipeToast(`${rows.length} Aktien als CSV exportiert ✓`);
+}
+
 function renderScreener() {
   renderScreenerIndexChips();
   updateScreenerLiveBadge();
@@ -2197,6 +2409,7 @@ function renderScreener() {
     if (state.screenerSort === 'mcap_asc') return a.m - b.m;
     return b.m - a.m;
   });
+  lastScreenerList = list;
 
   // If user searched and matched local stocks aren't live yet, auto-load their markets live
   if (q && state.liveConnected && list.length > 0 && list.length <= 45) {
@@ -2515,6 +2728,51 @@ function renderPortfolioAndWatchlist() {
     }
   }
 
+  const stressBox = document.getElementById('portfolioStressBox');
+  if (stressBox) {
+    document.querySelectorAll('.stress-btn').forEach(b => b.classList.toggle('active', b.dataset.stress === state.stressScenario));
+    if (totalEur > 0) {
+      let simEur = 0;
+      const scen = state.stressScenario || 'crash15';
+      state.portfolio.forEach(pos => {
+        const st = STOCK_BY_ID[pos.id];
+        if (!st) return;
+        const m = MARKET_BY_CODE[st.marketCode];
+        const valEur = toEur(st.p * pos.qty, st.currency);
+        let shock = 0;
+        if (scen === 'crash15') {
+          const defensive = ['Pharma', 'Versorger', 'Telekom', 'Konsum'].includes(st.s);
+          shock = defensive ? -0.10 : -0.17;
+        } else if (scen === 'cee_rally') {
+          shock = (m && (m.region === 'cee' || m.region === 'baltic')) ? 0.15 : 0.04;
+        } else if (scen === 'fx_eur_up') {
+          shock = st.currency !== 'EUR' ? -0.091 : 0.0; // EUR +10% lowers non-EUR assets in EUR
+        } else if (scen === 'rate_hike') {
+          if (st.s === 'Finanzen') shock = 0.08;
+          else if (['Tech', 'Immobilien', 'Versorger'].includes(st.s)) shock = -0.11;
+          else shock = -0.03;
+        }
+        simEur += valEur * (1 + shock);
+      });
+      const delta = simEur - totalEur;
+      const deltaPct = (delta / totalEur) * 100;
+      const labels = {
+        crash15: 'EU-Marktkorrektur (Defensiv −10% / Zykliker −17%)',
+        cee_rally: 'CEE & Baltikum Rally (+15% CEE/Baltikum, +4% West)',
+        fx_eur_up: 'Starker Euro (+10% EUR ggü. HUF/RON/PLN/CZK/SEK/DKK)',
+        rate_hike: 'EZB-Zinsschock (+8% Banken, −11% Tech/Immobilien/Versorger)'
+      };
+      stressBox.innerHTML = `
+        <div class="muted" style="font-size:11px;margin-bottom:3px;">${labels[scen] || ''}</div>
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <span>Simulierter Depotwert: <strong>€${fmtNum(simEur, 0)}</strong></span>
+          <span class="${pctClass(delta)}"><strong>${delta >= 0 ? '+' : ''}€${fmtNum(delta, 0)} (${fmtPct(deltaPct)})</strong></span>
+        </div>`;
+    } else {
+      stressBox.innerHTML = `<span class="muted">Keine Positionen für Stresstest vorhanden.</span>`;
+    }
+  }
+
   const divCalEl = document.getElementById('portDivCalendar');
   if (divCalEl) {
     const qLabels = ['Q1 (Jan–Mär)', 'Q2 (HV-Peak)', 'Q3 (Jul–Sep)', 'Q4 (Okt–Dez)'];
@@ -2566,16 +2824,30 @@ function renderPortfolioAndWatchlist() {
 
   renderFxConverter();
 
-  document.getElementById('watchlistSubCount').textContent = `${state.watchlist.length} Einträge`;
-  document.getElementById('watchlistContainer').innerHTML = state.watchlist.map(id => {
-    const st = STOCK_BY_ID[id];
-    if (!st) return '';
+  const watchedStocks = state.watchlist.map(id => STOCK_BY_ID[id]).filter(Boolean);
+  document.getElementById('watchlistSubCount').textContent = `${watchedStocks.length} Einträge`;
+  const wlStats = document.getElementById('watchlistStatsBar');
+  if (wlStats) {
+    if (watchedStocks.length) {
+      const avgDay = watchedStocks.reduce((s, x) => s + x.c, 0) / watchedStocks.length;
+      const avgDiv = watchedStocks.reduce((s, x) => s + x.d, 0) / watchedStocks.length;
+      const avgPb = watchedStocks.reduce((s, x) => s + x.pb, 0) / watchedStocks.length;
+      wlStats.innerHTML = `
+        <span>Ø Tag: <strong class="${pctClass(avgDay)}">${fmtPct(avgDay)}</strong></span>
+        <span>Ø Div.: <strong class="pos">${fmtNum(avgDiv, 1)}%</strong></span>
+        <span>Ø KBV: <strong>${fmtNum(avgPb, 2)}×</strong></span>`;
+    } else {
+      wlStats.innerHTML = `<span class="muted">Füge Aktien mit ★ hinzu für Watchlist-Statistiken.</span>`;
+    }
+  }
+  document.getElementById('watchlistContainer').innerHTML = watchedStocks.map(st => {
     const m = MARKET_BY_CODE[st.marketCode];
+    const hasNote = !!(state.notes && state.notes[st.id] && state.notes[st.id].trim());
     return `
       <div class="stock-row" style="border:1px solid var(--border-subtle);border-radius:var(--radius-sm);">
         <button type="button" data-open-stock="${st.id}" class="stock-row-btn">
-          <strong>${m.flag} ${st.t} · ${st.n}</strong>
-          <div class="muted" style="font-size:12px;">${m.exchange} (${m.currency})</div>
+          <strong>${m.flag} ${st.t} · ${st.n}</strong> ${hasNote ? '📝' : ''}
+          <div class="muted" style="font-size:12px;">${m.exchange} (${m.currency}) · KBV ${fmtNum(st.pb, 2)}×</div>
         </button>
         <div style="text-align:right;" class="tabular">
           <strong>${fmtPrice(st.p, st.currency)}</strong>
@@ -2616,6 +2888,8 @@ function renderModalChart() {
   }
   const pivBtn = document.getElementById('btnModalPivots');
   if (pivBtn) pivBtn.classList.toggle('active', state.showPivots);
+  const fibBtn = document.getElementById('btnModalFib');
+  if (fibBtn) fibBtn.classList.toggle('active', state.showFib);
   const macdBtn = document.getElementById('btnModalMacd');
   if (macdBtn) macdBtn.classList.toggle('active', state.showMacd);
 
@@ -2628,6 +2902,8 @@ function renderModalChart() {
   const bbData = state.showBb ? bbCalc : null;
   const pivotsCalc = calcPivotLevels(candles);
   const pivotsData = state.showPivots ? pivotsCalc : null;
+  const fibData = state.showFib ? calcFibLevels(candles) : null;
+  const pattern = detectCandlePattern(candles);
   const risk = calcRiskMetrics(candles);
   const rating = calcTechnicalRating(closes, sma180, ema50All);
   const lastClose = closes[closes.length - 1] || st.p;
@@ -2640,6 +2916,9 @@ function renderModalChart() {
 
   const riskEl = document.getElementById('modalRiskStrip');
   if (riskEl) riskEl.innerHTML = renderRiskStripHtml(risk, pivotsCalc, v => fmtPrice(v, st.currency));
+
+  const patEl = document.getElementById('modalPatternBadge');
+  if (patEl) patEl.innerHTML = renderPatternBadgeHtml(pattern);
 
   const infoEl = document.getElementById('modalSmaInfo');
   if (infoEl) {
@@ -2659,10 +2938,10 @@ function renderModalChart() {
 
   requestAnimationFrame(() => {
     if (state.modalChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma, sma180Series, bbData, ema50Series, pivotsData);
+      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma, sma180Series, bbData, ema50Series, pivotsData, fibData);
     } else {
       const chg = closes.length >= 2 ? closes[closes.length - 1] - closes[0] : st.c;
-      drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma, sma180Series, bbData, ema50Series, pivotsData);
+      drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma, sma180Series, bbData, ema50Series, pivotsData, fibData);
     }
     if (state.showMacd && rating.macdObj) {
       drawMacdChart(document.getElementById('modalMacdCanvas'), rating.macdObj, document.getElementById('modalMacdLabel'));
@@ -3050,6 +3329,7 @@ document.getElementById('stockSearch').oninput = (e) => {
   triggerRemoteEuSearch(state.screenerSearch);
 };
 document.getElementById('btnScreenerLoadAllLive').onclick = () => loadAllScreenerMarketsLive(true);
+document.getElementById('btnScreenerCsv').onclick = exportScreenerCsv;
 document.getElementById('screenerCountry').onchange = (e) => {
   state.screenerCountry = e.target.value;
   renderScreener();
@@ -3114,9 +3394,24 @@ document.getElementById('btnModalPivots').onclick = () => {
   state.showPivots = !state.showPivots;
   renderModalChart();
 };
+document.getElementById('btnModalFib').onclick = () => {
+  state.showFib = !state.showFib;
+  renderModalChart();
+};
 document.getElementById('btnModalMacd').onclick = () => {
   state.showMacd = !state.showMacd;
   renderModalChart();
+};
+document.getElementById('btnExportModalPng').onclick = () => {
+  const st = STOCK_BY_ID[state.modalStockId];
+  if (!st) return;
+  const m = MARKET_BY_CODE[st.marketCode];
+  exportChartPng(
+    document.getElementById('modalChartCanvas'),
+    document.getElementById('modalMacdCanvas'),
+    `${st.t} — ${st.n} (${state.modalTf})`,
+    `${fmtPrice(st.p, st.currency)} (${fmtPct(st.c)}) · ${m ? m.indexName : ''} · KGV ${fmtNum(st.pe, 1)} · KBV ${fmtNum(st.pb, 2)}×`
+  );
 };
 document.getElementById('btnApplyCrvQty').onclick = () => {
   const qtyInput = document.getElementById('modalQty');
@@ -3142,6 +3437,20 @@ document.getElementById('inputImportJson').onchange = (e) => {
   const file = e.target.files && e.target.files[0];
   if (file) importStateJson(file);
   e.target.value = '';
+};
+document.querySelectorAll('.stress-btn').forEach(b => b.onclick = () => {
+  state.stressScenario = b.dataset.stress;
+  renderPortfolioAndWatchlist();
+});
+document.getElementById('btnCompareWatchlist').onclick = () => {
+  const ids = state.watchlist.filter(id => !!STOCK_BY_ID[id]).slice(0, 6);
+  if (!ids.length) {
+    showSwipeToast('Watchlist ist leer');
+    return;
+  }
+  state.compareStockIds = ids;
+  state.compareMode = 'stocks';
+  switchTab('compare');
 };
 
 document.getElementById('btnCloseModal').onclick = closeStockModal;
