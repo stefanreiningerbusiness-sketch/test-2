@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
   <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
-  <link rel="stylesheet" href="./styles.css?v=1.6.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.7.0" />
 </head>
 <body>
   <div class="container">
@@ -16,9 +16,9 @@
           <div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
-              <span class="tag" style="color:var(--primary);font-weight:600;">v1.6</span>
+              <span class="tag" style="color:var(--primary);font-weight:600;">v1.7</span>
             </div>
-            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · MACD, EMA-50, SMA-180, BB(20) &amp; KBV</p>
+            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · Pivots, ATR/CRV, MACD, EMA-50 &amp; SMA-180</p>
           </div>
         </div>
 
@@ -218,6 +218,7 @@
             <option value="graham_asc">Graham Value (KGV×KBV) ↑</option>
             <option value="pe_asc">KGV günstigste ↑</option>
             <option value="div_desc">Dividendenrendite ↓</option>
+            <option value="mcap_asc">Marktkap. ↑ (Small Caps)</option>
           </select>
         </div>
 
@@ -233,8 +234,11 @@
             <button data-stier="all" class="pill stier-btn active">Alle Größen</button>
             <button data-stier="graham" class="pill stier-btn">Graham Value (≤ 22,5)</button>
             <button data-stier="under_book" class="pill stier-btn">Under Book (KBV &lt; 1,2)</button>
-            <button data-stier="small" class="pill stier-btn">Nur kleine EU-Märkte</button>
-            <button data-stier="cee_baltic" class="pill stier-btn">Nur CEE &amp; Baltikum</button>
+            <button data-stier="high_div" class="pill stier-btn">Div ≥ 5%</button>
+            <button data-stier="watchlist" class="pill stier-btn">★ Watchlist</button>
+            <button data-stier="has_note" class="pill stier-btn">📝 Notizen</button>
+            <button data-stier="small" class="pill stier-btn">Kleine EU-Märkte</button>
+            <button data-stier="cee_baltic" class="pill stier-btn">CEE &amp; Baltikum</button>
           </div>
         </div>
       </div>
@@ -274,7 +278,7 @@
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div>
             <h2 style="margin:0;font-size:15px;">EU-Vergleichschart (Normiert auf 100 · stock3-Style)</h2>
-            <p class="muted" style="margin:2px 0 0;font-size:12px;">Vergleiche bis zu 6 EU-Leitindizes oder 6 Einzelaktien direkt im Chart (z. B. Erste Bank vs. OTP vs. PKO)</p>
+            <p class="muted" style="margin:2px 0 0;font-size:12px;">Vergleiche bis zu 6 EU-Leitindizes oder 6 Einzelaktien inkl. Outperformance-Spread &amp; Korrelation</p>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
             <div class="segmented">
@@ -299,6 +303,8 @@
           <canvas id="compareCanvas"></canvas>
           <div id="compareTooltip" class="chart-tooltip hidden"></div>
         </div>
+
+        <div id="compareStatsBar" class="risk-strip tabular"></div>
 
         <div id="compareIndexPresets" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);">
           <span class="muted" style="font-size:12px;">Index-Presets:</span>
@@ -331,10 +337,13 @@
           <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;flex-wrap:wrap;">
             <div>
               <h2 style="margin:0;font-size:15px;">EU-Multi-Währungs-Demodepot</h2>
-              <p class="muted" style="margin:2px 0 0;font-size:12px;">Automatische EUR-Umrechnung aller 7 EU-Währungen &amp; Jahres-Dividendenrechner</p>
+              <p class="muted" style="margin:2px 0 0;font-size:12px;">Automatische EUR-Umrechnung aller 7 EU-Währungen, Dividenden-Kalender &amp; JSON-Backup</p>
             </div>
-            <div style="display:flex;gap:6px;">
-              <button id="btnExportCsv" type="button" class="btn">⬇ CSV-Export</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button id="btnExportCsv" type="button" class="btn">⬇ CSV</button>
+              <button id="btnExportJson" type="button" class="btn" title="Depot, Watchlist, Alarme & Notizen sichern">⬇ Backup</button>
+              <button id="btnImportJson" type="button" class="btn" title="JSON-Backup wiederherstellen">⬆ Import</button>
+              <input id="inputImportJson" type="file" accept="application/json,.json" class="hidden" />
               <button id="btnResetPortfolio" type="button" class="btn">Reset</button>
             </div>
           </div>
@@ -359,6 +368,14 @@
           </div>
 
           <div id="portfolioRiskBox" class="metric-box tabular" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;"></div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
+              <span>EU-Dividenden-Quartalskalender (Est. HV-Saison)</span>
+              <span>Q1–Q4 Cashflow (EUR)</span>
+            </div>
+            <div id="portDivCalendar" class="div-cal-grid tabular"></div>
+          </div>
 
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
@@ -440,8 +457,8 @@
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 v1.6 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
-      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, SMA-180, EMA-50, MACD &amp; EU-Suche) · EZB/Frankfurter (Live-FX)</span>
+      <span>EuroBörse 27 v1.7 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
+      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Pivots, ATR-14, MACD, EMA-50 &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
     </footer>
   </div>
 
@@ -479,6 +496,7 @@
           <button id="btnModalEma50" type="button" class="pill ema50-pill active" style="padding:3px 6px;">EMA-50</button>
           <button id="btnModalSma180" type="button" class="pill sma180-pill active" style="padding:3px 6px;">SMA-180</button>
           <button id="btnModalBb" type="button" class="pill bb-pill active" style="padding:3px 6px;">BB(20)</button>
+          <button id="btnModalPivots" type="button" class="pill pivots-pill active" style="padding:3px 6px;">Pivots</button>
           <button id="btnModalMacd" type="button" class="pill macd-pill active" style="padding:3px 6px;">MACD</button>
           <div class="segmented">
             <button data-mtype="line" class="mtype-btn">Linie</button>
@@ -499,6 +517,8 @@
         <canvas id="modalMacdCanvas"></canvas>
       </div>
 
+      <div id="modalRiskStrip" class="risk-strip tabular"></div>
+
       <div style="display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;">
           <label for="modalQty" class="muted">Stückzahl für Demodepot:</label>
@@ -513,6 +533,26 @@
           <button id="btnModalWatch" type="button" class="btn" style="padding:9px 10px;">★ Watchlist</button>
           <button id="btnModalCompare" type="button" class="btn" style="padding:9px 10px;" title="In stock3-Vergleichschart legen">⇄ Vergl.</button>
         </div>
+      </div>
+
+      <!-- stock3 / TradingView Positionsgrößen- & CRV-Rechner -->
+      <div style="display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+          <span class="muted" style="font-weight:500;">⚖ Positionsgrößen- &amp; CRV-Rechner (R:R):</span>
+          <button id="btnApplyCrvQty" type="button" class="btn" style="padding:2px 8px;font-size:11px;">Stück übernehmen</button>
+        </div>
+        <div class="crv-grid">
+          <label style="font-size:11px;" class="muted">Risiko (€)
+            <input id="crvRiskEur" type="number" min="10" step="25" value="200" class="input tabular" style="width:100%;margin-top:2px;padding:5px 7px;font-size:12px;" />
+          </label>
+          <label style="font-size:11px;" class="muted">Stop-Loss
+            <input id="crvStopLoss" type="number" step="0.01" class="input tabular" style="width:100%;margin-top:2px;padding:5px 7px;font-size:12px;" />
+          </label>
+          <label style="font-size:11px;" class="muted">Kursziel
+            <input id="crvTarget" type="number" step="0.01" class="input tabular" style="width:100%;margin-top:2px;padding:5px 7px;font-size:12px;" />
+          </label>
+        </div>
+        <div id="crvResult" class="risk-strip tabular" style="font-size:11.5px;"></div>
       </div>
 
       <!-- stock3 Personal Trading Note / Thesis -->
@@ -552,6 +592,6 @@
 
   <div id="swipeToast" class="swipe-toast" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=1.6.0"></script>
+  <script type="module" src="./app.js?v=1.7.0"></script>
 </body>
 </html>

@@ -45,6 +45,7 @@ const state = {
   showEma50: true,
   showSma180: true,
   showBb: true,
+  showPivots: true,
   showMacd: true,
   modalTf: '1M',
   modalChartType: 'candle',
@@ -336,6 +337,91 @@ function render52wRangeHtml(series260, currentVal, fmtFn) {
       <span>52W-Hoch: <strong style="color:var(--fg);">${fmtFn(high52)}</strong></span>
     </div>
     <div class="range-track"><div class="range-dot" style="left:${pos.toFixed(1)}%;"></div></div>`;
+}
+
+// Classical Floor Pivot Points (P, R1, S1) from recent OHLCV range
+function calcPivotLevels(candles) {
+  if (!Array.isArray(candles) || candles.length < 4) return null;
+  const lookback = candles.slice(-Math.min(candles.length, 20));
+  const H = Math.max(...lookback.map(c => c.h));
+  const L = Math.min(...lookback.map(c => c.l));
+  const C = lookback[lookback.length - 1].c;
+  const P = (H + L + C) / 3;
+  const R1 = 2 * P - L;
+  const S1 = 2 * P - H;
+  return { p: P, r1: R1, s1: S1 };
+}
+
+// ATR-14 (%), Max-Drawdown (%) and Annualized Volatility (%) from OHLCV candles
+function calcRiskMetrics(candles) {
+  if (!Array.isArray(candles) || candles.length < 4) {
+    return { atrAbs: 0, atrPct: 0, maxDdPct: 0, annVolPct: 0 };
+  }
+  const trs = [];
+  const rets = [];
+  let peak = candles[0].h;
+  let maxDd = 0;
+  for (let i = 0; i < candles.length; i++) {
+    const cd = candles[i];
+    if (cd.h > peak) peak = cd.h;
+    if (peak > 0) {
+      const dd = ((cd.l - peak) / peak) * 100;
+      if (dd < maxDd) maxDd = dd;
+    }
+    if (i > 0) {
+      const prevC = candles[i - 1].c;
+      const tr = Math.max(cd.h - cd.l, Math.abs(cd.h - prevC), Math.abs(cd.l - prevC));
+      trs.push(tr);
+      if (prevC > 0) rets.push((cd.c - prevC) / prevC);
+    }
+  }
+  const atrSlice = trs.slice(-14);
+  const atrAbs = atrSlice.length ? atrSlice.reduce((a, b) => a + b, 0) / atrSlice.length : 0;
+  const lastC = candles[candles.length - 1].c || 1;
+  const atrPct = (atrAbs / lastC) * 100;
+  const meanR = rets.length ? rets.reduce((a, b) => a + b, 0) / rets.length : 0;
+  const varR = rets.length > 1 ? rets.reduce((a, b) => a + (b - meanR) ** 2, 0) / (rets.length - 1) : 0;
+  const annVolPct = Math.sqrt(varR) * Math.sqrt(252) * 100;
+  return { atrAbs, atrPct, maxDdPct: maxDd, annVolPct };
+}
+
+function renderRiskStripHtml(risk, pivots, fmtFn) {
+  const atrTxt = `ATR-14: <strong>${fmtNum(risk.atrPct, 2)}%</strong>`;
+  const ddTxt = `Max-DD: <strong class="${risk.maxDdPct < -8 ? 'neg' : ''}">${fmtNum(risk.maxDdPct, 1)}%</strong>`;
+  const volTxt = `Vola (ann.): <strong>${fmtNum(risk.annVolPct, 1)}%</strong>`;
+  const pivTxt = pivots
+    ? `<span>S1 <strong class="pos">${fmtFn(pivots.s1)}</strong> · P <strong>${fmtFn(pivots.p)}</strong> · R1 <strong class="neg">${fmtFn(pivots.r1)}</strong></span>`
+    : '';
+  return `<span>${atrTxt} · ${ddTxt} · ${volTxt}</span>${pivTxt}`;
+}
+
+function calcPearsonCorr(arrA, arrB) {
+  if (!Array.isArray(arrA) || !Array.isArray(arrB)) return null;
+  const n = Math.min(arrA.length, arrB.length);
+  if (n < 4) return null;
+  const rA = [], rB = [];
+  for (let i = 1; i < n; i++) {
+    const ia = Math.round((i / (n - 1)) * (arrA.length - 1));
+    const iaPrev = Math.round(((i - 1) / (n - 1)) * (arrA.length - 1));
+    const ib = Math.round((i / (n - 1)) * (arrB.length - 1));
+    const ibPrev = Math.round(((i - 1) / (n - 1)) * (arrB.length - 1));
+    if (arrA[iaPrev] > 0 && arrB[ibPrev] > 0) {
+      rA.push((arrA[ia] - arrA[iaPrev]) / arrA[iaPrev]);
+      rB.push((arrB[ib] - arrB[ibPrev]) / arrB[ibPrev]);
+    }
+  }
+  if (rA.length < 3) return null;
+  const mA = rA.reduce((s, v) => s + v, 0) / rA.length;
+  const mB = rB.reduce((s, v) => s + v, 0) / rB.length;
+  let num = 0, dA = 0, dB = 0;
+  for (let i = 0; i < rA.length; i++) {
+    const xa = rA[i] - mA, xb = rB[i] - mB;
+    num += xa * xb;
+    dA += xa * xa;
+    dB += xb * xb;
+  }
+  const denom = Math.sqrt(dA * dB);
+  return denom > 0 ? Math.max(-1, Math.min(1, num / denom)) : 0;
 }
 
 // Price Alerts Engine
@@ -676,7 +762,37 @@ function drawPriceTag(ctx, x, y, text, bgColor) {
   ctx.fillText(text, x + 6, y);
 }
 
-function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null, sma180Series = null, bb = null, ema50Series = null) {
+function drawPivotLines(ctx, pivots, padL, plotW, padT, plotH, yOf) {
+  if (!pivots) return;
+  const levels = [
+    { key: 'R1', val: pivots.r1, color: cssVar('--error') || '#dc2626' },
+    { key: 'P', val: pivots.p, color: cssVar('--warning') || '#d97706' },
+    { key: 'S1', val: pivots.s1, color: cssVar('--success') || '#16a34a' }
+  ];
+  ctx.save();
+  ctx.font = 'bold 9.5px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  levels.forEach(lv => {
+    const y = yOf(lv.val);
+    if (y < padT - 2 || y > padT + plotH + 2) return;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.strokeStyle = lv.color;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = lv.color;
+    ctx.fillText(lv.key, padL + 3, y - 6);
+  });
+  ctx.restore();
+}
+
+function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null, sma180Series = null, bb = null, ema50Series = null, pivots = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height || !data.length) return;
@@ -720,6 +836,8 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
       ctx.setLineDash([]);
       ctx.fillText(fmtNum(val, val >= 1000 ? 0 : 1), padL + plotW + 6, y);
     }
+
+    drawPivotLines(ctx, pivots, padL, plotW, padT, plotH, yOf);
 
     if (bb && bb.upper.length === data.length) {
       ctx.beginPath();
@@ -847,8 +965,8 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
   );
 }
 
-// TradingView-Style Japanese Candlestick Chart + Volume Histogram + EMA-50 + SMA-180 + Bollinger Bands + 2D Crosshair
-function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null, sma180Series = null, bb = null, ema50Series = null) {
+// TradingView-Style Japanese Candlestick Chart + Volume Histogram + EMA-50 + SMA-180 + Bollinger Bands + Pivots + 2D Crosshair
+function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null, sma180Series = null, bb = null, ema50Series = null, pivots = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height || !candles.length) return;
@@ -914,6 +1032,8 @@ function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null
       ctx.setLineDash([]);
       ctx.fillText(fmtNum(val, val >= 1000 ? 0 : 1), padL + plotW + 6, y);
     }
+
+    drawPivotLines(ctx, pivots, padL, plotW, padT, plotH - volZoneH * 0.35, yOf);
 
     // TradingView Volume Histogram (bottom 22% translucent bars)
     if (maxVol > 1) {
@@ -1261,6 +1381,27 @@ function drawCompareChart() {
       tooltip.classList.add('hidden');
     }
   );
+
+  const statsBar = document.getElementById('compareStatsBar');
+  if (statsBar) {
+    const perf = seriesList.map(s => ({ label: s.label, ret: (s.norm[s.norm.length - 1] || 100) - 100 }));
+    const sorted = [...perf].sort((a, b) => b.ret - a.ret);
+    const best = sorted[0];
+    const worst = sorted[sorted.length - 1];
+    const spread = best.ret - worst.ret;
+    let corrHtml = `<span class="muted">Wähle ≥ 2 Titel für Korrelation</span>`;
+    if (seriesList.length >= 2) {
+      const r = calcPearsonCorr(seriesList[0].norm, seriesList[1].norm);
+      if (r !== null) {
+        const divLbl = Math.abs(r) < 0.35 ? 'Hoch (gut gestreut)' : Math.abs(r) < 0.7 ? 'Mittel' : 'Niedrig (Gleichlauf)';
+        const divCls = Math.abs(r) < 0.35 ? 'pos' : Math.abs(r) > 0.75 ? 'neg' : 'muted';
+        corrHtml = `<span>Korrelation (${seriesList[0].label} vs. ${seriesList[1].label}): <strong>r = ${r >= 0 ? '+' : ''}${fmtNum(r, 2)}</strong> · Diversifikation: <strong class="${divCls}">${divLbl}</strong></span>`;
+      }
+    }
+    statsBar.innerHTML = `
+      <span>Top: <strong class="pos">${best.label} (${fmtPct(best.ret)})</strong> · Schlusslicht: <strong class="${pctClass(worst.ret)}">${worst.label} (${fmtPct(worst.ret)})</strong> · Spread: <strong>${fmtNum(spread, 1)} Pp.</strong></span>
+      ${corrHtml}`;
+  }
 }
 
 // =========================================================================
@@ -1504,6 +1645,9 @@ function renderMarketDetail() {
   const sma180Series = state.showSma180 ? sma180 : null;
   const bbCalc = calcBollinger(closeVals, 20, 2);
   const bbData = state.showBb ? bbCalc : null;
+  const pivotsCalc = calcPivotLevels(candles);
+  const pivotsData = state.showPivots ? pivotsCalc : null;
+  const risk = calcRiskMetrics(candles);
   const rating = calcTechnicalRating(closeVals, sma180, ema50All);
   const lastClose = closeVals[closeVals.length - 1] || m.indexValue;
   const lastSma180 = sma180[sma180.length - 1] || lastClose;
@@ -1563,6 +1707,7 @@ function renderMarketDetail() {
         <button id="btnToggleEma50" type="button" class="pill ema50-pill ${state.showEma50 ? 'active' : ''}" style="padding:3px 6px;">EMA-50</button>
         <button id="btnToggleSma180" type="button" class="pill sma180-pill ${state.showSma180 ? 'active' : ''}" style="padding:3px 6px;">SMA-180</button>
         <button id="btnToggleBb" type="button" class="pill bb-pill ${state.showBb ? 'active' : ''}" style="padding:3px 6px;">BB(20)</button>
+        <button id="btnTogglePivots" type="button" class="pill pivots-pill ${state.showPivots ? 'active' : ''}" style="padding:3px 6px;">Pivots</button>
         <button id="btnToggleMacd" type="button" class="pill macd-pill ${state.showMacd ? 'active' : ''}" style="padding:3px 6px;">MACD</button>
       </div>
     </div>
@@ -1584,6 +1729,10 @@ function renderMarketDetail() {
       <div id="detailMacdLabel" class="muted tabular" style="font-size:10.5px;padding:2px 6px;">MACD (12, 26, 9)</div>
       <canvas id="detailMacdCanvas"></canvas>
     </div>` : ''}
+
+    <div class="risk-strip tabular">
+      ${renderRiskStripHtml(risk, pivotsCalc, fmtIndex)}
+    </div>
 
     <div class="detail-metrics">
       <div class="metric-box"><div class="kpi-label">Marktkapitalisierung</div><div class="tabular" style="font-weight:600;">${fmtMcapBn(m.mcapEurBn)}</div></div>
@@ -1640,6 +1789,10 @@ function renderMarketDetail() {
     state.showBb = !state.showBb;
     renderMarketDetail();
   };
+  document.getElementById('btnTogglePivots').onclick = () => {
+    state.showPivots = !state.showPivots;
+    renderMarketDetail();
+  };
   document.getElementById('btnToggleMacd').onclick = () => {
     state.showMacd = !state.showMacd;
     renderMarketDetail();
@@ -1674,9 +1827,9 @@ function renderMarketDetail() {
     const canvas = document.getElementById('detailChartCanvas');
     const tip = document.getElementById('detailChartTooltip');
     if (state.detailChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries, sma180Series, bbData, ema50Series);
+      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries, sma180Series, bbData, ema50Series, pivotsData);
     } else {
-      drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries, sma180Series, bbData, ema50Series);
+      drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries, sma180Series, bbData, ema50Series, pivotsData);
     }
     if (state.showMacd && rating.macdObj) {
       drawMacdChart(document.getElementById('detailMacdCanvas'), rating.macdObj, document.getElementById('detailMacdLabel'));
@@ -2025,6 +2178,9 @@ function renderScreener() {
     if (state.screenerSector !== 'all' && st.s !== state.screenerSector) return false;
     if (state.screenerTier === 'graham' && !(st.pe > 0 && st.pb > 0 && st.pe * st.pb <= 22.5)) return false;
     if (state.screenerTier === 'under_book' && !(st.pb > 0 && st.pb < 1.2)) return false;
+    if (state.screenerTier === 'high_div' && !(st.d >= 5.0)) return false;
+    if (state.screenerTier === 'watchlist' && !state.watchlist.includes(st.id)) return false;
+    if (state.screenerTier === 'has_note' && !(state.notes && state.notes[st.id] && state.notes[st.id].trim())) return false;
     if (state.screenerTier === 'small' && m.tier !== 'small') return false;
     if (state.screenerTier === 'cee_baltic' && m.region !== 'cee' && m.region !== 'baltic') return false;
     if (q && !`${st.t} ${st.n} ${st.s} ${m.nameDE} ${m.nameEN} ${m.indexName} ${m.exchange}`.toLowerCase().includes(q)) return false;
@@ -2038,6 +2194,7 @@ function renderScreener() {
     if (state.screenerSort === 'graham_asc') return (a.pe * a.pb) - (b.pe * b.pb);
     if (state.screenerSort === 'div_desc') return b.d - a.d;
     if (state.screenerSort === 'pe_asc') return a.pe - b.pe;
+    if (state.screenerSort === 'mcap_asc') return a.m - b.m;
     return b.m - a.m;
   });
 
@@ -2235,9 +2392,52 @@ function exportPortfolioCsv() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function exportStateJson() {
+  const backup = {
+    app: 'EuroBoerse27',
+    version: '1.7.0',
+    exportedAt: new Date().toISOString(),
+    portfolio: state.portfolio,
+    watchlist: state.watchlist,
+    alerts: state.alerts,
+    notes: state.notes
+  };
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `euroboerse27-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showSwipeToast('Backup gespeichert ✓');
+}
+
+function importStateJson(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result || '{}'));
+      if (Array.isArray(data.portfolio)) state.portfolio = data.portfolio;
+      if (Array.isArray(data.watchlist)) state.watchlist = data.watchlist;
+      if (Array.isArray(data.alerts)) state.alerts = data.alerts;
+      if (data.notes && typeof data.notes === 'object') state.notes = data.notes;
+      persist();
+      checkAlerts();
+      refreshAll();
+      showSwipeToast('Backup importiert ✓');
+    } catch {
+      showSwipeToast('Ungültige JSON-Datei');
+    }
+  };
+  reader.readAsText(file);
+}
+
 function renderPortfolioAndWatchlist() {
   let totalEur = 0, totalCostEur = 0, totalDivEur = 0;
   const byCountry = {};
+  const qDiv = [0, 0, 0, 0]; // Q1, Q2, Q3, Q4 estimated EUR dividends
+  const semiAnnualCountries = new Set(['FR', 'ES', 'IT', 'NL', 'BE', 'IE', 'PT']);
   const palette = getChartPalette();
 
   document.getElementById('portfolioBody').innerHTML = state.portfolio.map(pos => {
@@ -2248,9 +2448,21 @@ function renderPortfolioAndWatchlist() {
     const costEur = toEur(pos.avgPriceLocal * pos.qty, st.currency);
     const pnlEur = valEur - costEur;
     const pnlPct = costEur > 0 ? (pnlEur / costEur) * 100 : 0;
+    const annDiv = valEur * (st.d / 100);
     totalEur += valEur;
     totalCostEur += costEur;
-    totalDivEur += valEur * (st.d / 100);
+    totalDivEur += annDiv;
+    if (semiAnnualCountries.has(m.code)) {
+      qDiv[0] += annDiv * 0.10;
+      qDiv[1] += annDiv * 0.45;
+      qDiv[2] += annDiv * 0.15;
+      qDiv[3] += annDiv * 0.30;
+    } else {
+      qDiv[0] += annDiv * 0.05;
+      qDiv[1] += annDiv * 0.72;
+      qDiv[2] += annDiv * 0.15;
+      qDiv[3] += annDiv * 0.08;
+    }
     byCountry[m.code] = (byCountry[m.code] || 0) + valEur;
     return `
       <tr>
@@ -2301,6 +2513,18 @@ function renderPortfolioAndWatchlist() {
     } else {
       riskBox.innerHTML = `<span class="muted">Kaufe Aktien ins Demodepot für Risiko- &amp; Bewertungsanalyse.</span>`;
     }
+  }
+
+  const divCalEl = document.getElementById('portDivCalendar');
+  if (divCalEl) {
+    const qLabels = ['Q1 (Jan–Mär)', 'Q2 (HV-Peak)', 'Q3 (Jul–Sep)', 'Q4 (Okt–Dez)'];
+    const maxQ = Math.max(1, ...qDiv);
+    divCalEl.innerHTML = qDiv.map((val, i) => `
+      <div class="div-cal-col">
+        <span class="muted" style="font-size:10.5px;">${qLabels[i]}</span>
+        <strong class="${val > 0 ? 'pos' : 'muted'}">€${fmtNum(val, 0)}</strong>
+        <div class="div-cal-bar-track"><div class="div-cal-bar-fill" style="width:${((val / maxQ) * 100).toFixed(0)}%;"></div></div>
+      </div>`).join('');
   }
 
   const entries = Object.entries(byCountry).sort((a, b) => b[1] - a[1]);
@@ -2390,6 +2614,8 @@ function renderModalChart() {
     bbBtn.classList.add('bb-pill');
     bbBtn.classList.toggle('active', state.showBb);
   }
+  const pivBtn = document.getElementById('btnModalPivots');
+  if (pivBtn) pivBtn.classList.toggle('active', state.showPivots);
   const macdBtn = document.getElementById('btnModalMacd');
   if (macdBtn) macdBtn.classList.toggle('active', state.showMacd);
 
@@ -2400,6 +2626,9 @@ function renderModalChart() {
   const sma180Series = state.showSma180 ? sma180 : null;
   const bbCalc = calcBollinger(closes, 20, 2);
   const bbData = state.showBb ? bbCalc : null;
+  const pivotsCalc = calcPivotLevels(candles);
+  const pivotsData = state.showPivots ? pivotsCalc : null;
+  const risk = calcRiskMetrics(candles);
   const rating = calcTechnicalRating(closes, sma180, ema50All);
   const lastClose = closes[closes.length - 1] || st.p;
   const lastSma180 = sma180[sma180.length - 1] || lastClose;
@@ -2408,6 +2637,9 @@ function renderModalChart() {
 
   const gaugeEl = document.getElementById('modalTechGauge');
   if (gaugeEl) gaugeEl.innerHTML = renderTechGaugeHtml(rating);
+
+  const riskEl = document.getElementById('modalRiskStrip');
+  if (riskEl) riskEl.innerHTML = renderRiskStripHtml(risk, pivotsCalc, v => fmtPrice(v, st.currency));
 
   const infoEl = document.getElementById('modalSmaInfo');
   if (infoEl) {
@@ -2427,15 +2659,48 @@ function renderModalChart() {
 
   requestAnimationFrame(() => {
     if (state.modalChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma, sma180Series, bbData, ema50Series);
+      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma, sma180Series, bbData, ema50Series, pivotsData);
     } else {
       const chg = closes.length >= 2 ? closes[closes.length - 1] - closes[0] : st.c;
-      drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma, sma180Series, bbData, ema50Series);
+      drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma, sma180Series, bbData, ema50Series, pivotsData);
     }
     if (state.showMacd && rating.macdObj) {
       drawMacdChart(document.getElementById('modalMacdCanvas'), rating.macdObj, document.getElementById('modalMacdLabel'));
     }
   });
+}
+
+let lastCrvQty = 10;
+function updateCrvCalculator() {
+  const st = STOCK_BY_ID[state.modalStockId];
+  const resEl = document.getElementById('crvResult');
+  const riskEl = document.getElementById('crvRiskEur');
+  const slEl = document.getElementById('crvStopLoss');
+  const tgtEl = document.getElementById('crvTarget');
+  if (!st || !resEl || !riskEl || !slEl || !tgtEl) return;
+
+  const riskEur = Math.max(1, Number(riskEl.value) || 200);
+  const sl = Number(slEl.value);
+  const tgt = Number(tgtEl.value);
+  const riskPerShareLocal = st.p - sl;
+  const rewardPerShareLocal = tgt - st.p;
+
+  if (!Number.isFinite(sl) || sl <= 0 || riskPerShareLocal <= 0) {
+    resEl.innerHTML = `<span class="neg">Stop-Loss muss unter dem aktuellen Kurs (${fmtNum(st.p, 2)} ${st.currency}) liegen.</span>`;
+    return;
+  }
+
+  const riskPerShareEur = toEur(riskPerShareLocal, st.currency);
+  const recQty = Math.max(1, Math.floor(riskEur / Math.max(0.0001, riskPerShareEur)));
+  lastCrvQty = recQty;
+  const posEur = toEur(recQty * st.p, st.currency);
+  const crv = rewardPerShareLocal > 0 ? rewardPerShareLocal / riskPerShareLocal : 0;
+  const gainEur = rewardPerShareLocal > 0 ? toEur(recQty * rewardPerShareLocal, st.currency) : 0;
+  const crvCls = crv >= 2 ? 'pos' : crv >= 1.2 ? '' : 'neg';
+
+  resEl.innerHTML = `
+    <span>Empf. Stück: <strong>${recQty} Stk.</strong> (€${fmtNum(posEur, 0)})</span>
+    <span>CRV: <strong class="${crvCls}">${fmtNum(crv, 2)} : 1</strong> · Ziel: <strong class="pos">+€${fmtNum(gainEur, 0)}</strong></span>`;
 }
 
 function openStockModal(stockId) {
@@ -2471,6 +2736,22 @@ function openStockModal(stockId) {
   qtyInput.oninput = updatePreview;
   updatePreview();
 
+  const { candles } = getChartDataWithSma180(st, state.modalTf, true);
+  const initRisk = calcRiskMetrics(candles);
+  const atrStep = initRisk.atrAbs > 0 ? initRisk.atrAbs : st.p * 0.03;
+  const dec = st.p < 2 ? 3 : 2;
+  const slEl = document.getElementById('crvStopLoss');
+  const tgtEl = document.getElementById('crvTarget');
+  const riskEl = document.getElementById('crvRiskEur');
+  if (slEl && tgtEl && riskEl) {
+    slEl.value = Math.max(0.01, st.p - 2 * atrStep).toFixed(dec);
+    tgtEl.value = (st.p + 4 * atrStep).toFixed(dec);
+    slEl.oninput = updateCrvCalculator;
+    tgtEl.oninput = updateCrvCalculator;
+    riskEl.oninput = updateCrvCalculator;
+    updateCrvCalculator();
+  }
+
   const noteEl = document.getElementById('modalStockNote');
   const noteSavedEl = document.getElementById('modalNoteSaved');
   if (noteEl) {
@@ -2487,7 +2768,7 @@ function openStockModal(stockId) {
   }
 
   const alertInput = document.getElementById('modalAlertTarget');
-  if (alertInput) alertInput.value = (st.p * 1.05).toFixed(st.p < 2 ? 3 : 2);
+  if (alertInput) alertInput.value = (st.p * 1.05).toFixed(dec);
 
   document.getElementById('btnModalWatch').textContent = state.watchlist.includes(st.id) ? '★ Auf Watchlist' : '☆ Watchlist';
   document.getElementById('tradeModal').classList.remove('hidden');
@@ -2829,9 +3110,20 @@ document.getElementById('btnModalBb').onclick = () => {
   state.showBb = !state.showBb;
   renderModalChart();
 };
+document.getElementById('btnModalPivots').onclick = () => {
+  state.showPivots = !state.showPivots;
+  renderModalChart();
+};
 document.getElementById('btnModalMacd').onclick = () => {
   state.showMacd = !state.showMacd;
   renderModalChart();
+};
+document.getElementById('btnApplyCrvQty').onclick = () => {
+  const qtyInput = document.getElementById('modalQty');
+  if (!qtyInput) return;
+  qtyInput.value = Math.max(1, lastCrvQty || 1);
+  if (typeof qtyInput.oninput === 'function') qtyInput.oninput();
+  showSwipeToast(`${qtyInput.value} Stk. übernommen`);
 };
 
 document.getElementById('btnDismissAlerts').onclick = () => {
@@ -2844,6 +3136,13 @@ document.getElementById('fxAmount').oninput = renderFxConverter;
 document.getElementById('fxFrom').onchange = renderFxConverter;
 document.getElementById('fxTo').onchange = renderFxConverter;
 document.getElementById('btnExportCsv').onclick = exportPortfolioCsv;
+document.getElementById('btnExportJson').onclick = exportStateJson;
+document.getElementById('btnImportJson').onclick = () => document.getElementById('inputImportJson').click();
+document.getElementById('inputImportJson').onchange = (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (file) importStateJson(file);
+  e.target.value = '';
+};
 
 document.getElementById('btnCloseModal').onclick = closeStockModal;
 document.getElementById('tradeModal').onclick = (e) => { if (e.target.id === 'tradeModal') closeStockModal(); };
