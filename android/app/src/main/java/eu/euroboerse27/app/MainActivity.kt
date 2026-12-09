@@ -56,6 +56,15 @@ class MainActivity : AppCompatActivity() {
                                 }
                                 return jsonResponse(json)
                             }
+                            "/api/market-live" -> {
+                                val code = (uri.getQueryParameter("code") ?: "").uppercase()
+                                val json = if (code.matches(Regex("^[A-Z]{2}$"))) {
+                                    liveApi.getMarketConstituentsLive(code)
+                                } else {
+                                    """{"error":"Invalid code"}"""
+                                }
+                                return jsonResponse(json)
+                            }
                             "/api/chart" -> {
                                 val sym = uri.getQueryParameter("symbol") ?: ""
                                 val tf = uri.getQueryParameter("tf") ?: "1M"

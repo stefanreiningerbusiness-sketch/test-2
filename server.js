@@ -21,9 +21,11 @@ const MIME_TYPES = {
 };
 
 let liveSnapshotCache = { ts: 0, payload: null, inflight: null };
+let latestFxRates = { ...FX_PER_EUR };
+const marketLiveCache = new Map();
 const chartCache = new Map();
 
-async function fetchJson(url, timeoutMs = 6000) {
+async function fetchJson(url, timeoutMs = 7000) {
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'Mozilla/5.0',
@@ -39,17 +41,18 @@ async function fetchLiveFx() {
   try {
     const data = await fetchJson('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=HUF,RON,PLN,CZK,SEK,DKK', 5000);
     if (data && data.rates) {
+      latestFxRates = { EUR: 1, ...data.rates };
       return {
         source: 'ECB / Frankfurter (Live)',
         date: data.date,
-        rates: { EUR: 1, ...data.rates }
+        rates: latestFxRates
       };
     }
   } catch {}
   return {
     source: 'Referenz-FX',
     date: null,
-    rates: { ...FX_PER_EUR }
+    rates: { ...latestFxRates }
   };
 }
 
@@ -94,27 +97,6 @@ async function fetchYahooSparkBatch(symbols) {
   return {};
 }
 
-async function fetchEodhdQuote(eodSymbol) {
-  if (!EODHD_API_KEY || !eodSymbol) return null;
-  try {
-    const url = `https://eodhd.com/api/real-time/${encodeURIComponent(eodSymbol)}?api_token=${encodeURIComponent(EODHD_API_KEY)}&fmt=json`;
-    const q = await fetchJson(url, 6000);
-    const price = Number(q?.close || q?.previousClose);
-    if (!Number.isFinite(price) || price <= 0) return null;
-    const changePct = Number.isFinite(Number(q?.change_p)) ? Number(q.change_p) : 0;
-    return {
-      symbol: eodSymbol,
-      price,
-      changePct,
-      currency: null,
-      marketTime: q?.timestamp ? new Date(Number(q.timestamp) * 1000).toISOString() : new Date().toISOString(),
-      source: 'EODHD'
-    };
-  } catch {
-    return null;
-  }
-}
-
 async function runPool(items, concurrency, fn, delayMs = 0) {
   const results = new Array(items.length);
   let cursor = 0;
@@ -135,45 +117,28 @@ function convertCurrency(amount, fromCurr, toCurr, fxRates) {
   if (!fromCurr || !toCurr || fromCurr === toCurr) return amount;
   const fromRate = fxRates[fromCurr] || 1;
   const toRate = fxRates[toCurr] || 1;
-  const eur = amount / fromRate;
-  return eur * toRate;
+  return (amount / fromRate) * toRate;
 }
 
+// Initial fast snapshot: all 27 EU indices + top 5 flagship stocks per market (135 core stocks)
 async function buildLiveSnapshot() {
   const fx = await fetchLiveFx();
 
-  // Gather unique Yahoo symbols across all 27 markets & 135 stocks
   const yahooSymbols = new Set();
   for (const m of RAW_MARKETS) {
     if (m.yahooIndex) yahooSymbols.add(m.yahooIndex);
-    for (const s of m.stocks) {
+    for (const s of m.stocks.slice(0, 5)) {
       if (s.y) yahooSymbols.add(s.y);
     }
   }
 
-  // Batch into groups of 10 symbols (safe limit for Yahoo spark endpoint)
   const symbolList = [...yahooSymbols];
   const chunks = [];
   for (let i = 0; i < symbolList.length; i += 10) {
     chunks.push(symbolList.slice(i, i + 10));
   }
-  const batchResults = await runPool(chunks, 2, fetchYahooSparkBatch, 120);
+  const batchResults = await runPool(chunks, 2, fetchYahooSparkBatch, 110);
   const yahooBySym = Object.assign({}, ...batchResults);
-
-  // Optional EODHD quotes for small local markets when API key is configured
-  const eodBySym = {};
-  if (EODHD_API_KEY) {
-    const missingEod = [];
-    for (const m of RAW_MARKETS) {
-      for (const s of m.stocks) {
-        if ((!s.y || !yahooBySym[s.y]) && s.eod) missingEod.push(s.eod);
-      }
-    }
-    const eodArr = await runPool(missingEod, 8, fetchEodhdQuote);
-    missingEod.forEach((sym, i) => {
-      if (eodArr[i]) eodBySym[sym] = eodArr[i];
-    });
-  }
 
   let liveStocksCount = 0;
   let liveMarketsCount = 0;
@@ -183,14 +148,11 @@ async function buildLiveSnapshot() {
   for (const m of RAW_MARKETS) {
     const liveStockChanges = [];
 
-    for (const st of m.stocks) {
+    for (const st of m.stocks.slice(0, 5)) {
       const stockId = `${m.code}:${st.t}`;
       const yq = st.y ? yahooBySym[st.y] : null;
-      const eq = !yq && st.eod ? eodBySym[st.eod] : null;
-
       if (yq) {
-        // Convert dual-listed quotes (e.g. KRK.WA in PLN or TMR.PR in CZK) cleanly into the home market currency (EUR)
-        const quoteCurr = st.yCurr || yq.currency || m.currency;
+        const quoteCurr = st.yCurr || m.currency;
         const priceInMarketCurr = convertCurrency(yq.price, quoteCurr, m.currency, fx.rates);
         stocksOut[stockId] = {
           p: priceInMarketCurr,
@@ -202,17 +164,6 @@ async function buildLiveSnapshot() {
         };
         liveStocksCount++;
         liveStockChanges.push(yq.changePct);
-      } else if (eq) {
-        stocksOut[stockId] = {
-          p: eq.price,
-          c: eq.changePct,
-          liveStatus: 'live',
-          sourceSymbol: eq.symbol,
-          updatedAt: eq.marketTime,
-          series1M: null
-        };
-        liveStocksCount++;
-        liveStockChanges.push(eq.changePct);
       }
     }
 
@@ -220,7 +171,6 @@ async function buildLiveSnapshot() {
     if (idxQuote) {
       liveMarketsCount++;
       if (m.indexMode === 'etf_proxy') {
-        // Scale benchmark index level smoothly using live ETF % change while keeping official benchmark scale (except RO where TVBETETF is clean)
         const pct = idxQuote.changePct;
         const seriesScale = m.code === 'RO' ? 1 : (m.indexValue / idxQuote.price);
         marketsOut[m.code] = {
@@ -270,6 +220,42 @@ async function buildLiveSnapshot() {
   };
 }
 
+// On-demand live fetch for ALL constituents of a specific EU index (e.g. all 40 DAX, 20 BET, 16 BUX stocks)
+async function getMarketConstituentsLive(code) {
+  const m = RAW_MARKETS.find(x => x.code === code);
+  if (!m) return null;
+  const cached = marketLiveCache.get(code);
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) return cached.data;
+
+  const syms = [...new Set(m.stocks.map(s => s.y).filter(Boolean))];
+  const chunks = [];
+  for (let i = 0; i < syms.length; i += 10) chunks.push(syms.slice(i, i + 10));
+  const batchResults = await runPool(chunks, 2, fetchYahooSparkBatch, 90);
+  const yahooBySym = Object.assign({}, ...batchResults);
+
+  const stocksOut = {};
+  let liveCount = 0;
+  for (const st of m.stocks) {
+    const yq = st.y ? yahooBySym[st.y] : null;
+    if (!yq) continue;
+    const quoteCurr = st.yCurr || m.currency;
+    const priceInMarketCurr = convertCurrency(yq.price, quoteCurr, m.currency, latestFxRates);
+    stocksOut[`${m.code}:${st.t}`] = {
+      p: priceInMarketCurr,
+      c: yq.changePct,
+      liveStatus: 'live',
+      sourceSymbol: yq.symbol,
+      updatedAt: yq.marketTime,
+      series1M: yq.series1M ? yq.series1M.map(v => convertCurrency(v, quoteCurr, m.currency, latestFxRates)) : null
+    };
+    liveCount++;
+  }
+
+  const data = { code, fetchedAt: new Date().toISOString(), liveCount, total: m.stocks.length, stocks: stocksOut };
+  marketLiveCache.set(code, { ts: Date.now(), data });
+  return data;
+}
+
 async function getLiveSnapshot(force = false) {
   const now = Date.now();
   if (!force && liveSnapshotCache.payload && now - liveSnapshotCache.ts < CACHE_TTL_MS) {
@@ -289,16 +275,28 @@ async function getLiveSnapshot(force = false) {
   return liveSnapshotCache.inflight;
 }
 
+// Fetch deep lookback windows so true SMA-180 is computed accurately across all timeframes
 const RANGE_MAP = {
-  '15m': { range: '5d', interval: '15m' },
-  '1D': { range: '1d', interval: '15m' },
-  '1W': { range: '5d', interval: '1h' },
-  '1M': { range: '1mo', interval: '1d' },
-  '3M': { range: '3mo', interval: '1d' },
-  'YTD': { range: 'ytd', interval: '1d' },
-  '1Y': { range: '1y', interval: '1wk' },
-  '5Y': { range: '5y', interval: '1mo' }
+  '15m': { range: '1mo', interval: '15m', slice: 64 },
+  '1D':  { range: '1d',  interval: '15m', slice: 60 },
+  '1W':  { range: '1mo', interval: '1h',  slice: 45 },
+  '1M':  { range: '2y',  interval: '1d',  slice: 24 },
+  '3M':  { range: '2y',  interval: '1d',  slice: 65 },
+  'YTD': { range: '2y',  interval: '1d',  slice: 230 },
+  '1Y':  { range: '2y',  interval: '1d',  slice: 252 },
+  '5Y':  { range: '5y',  interval: '1wk', slice: 260 }
 };
+
+function computeSma(values, period) {
+  const out = new Array(values.length);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period) sum -= values[i - period];
+    out[i] = sum / Math.min(i + 1, period);
+  }
+  return out;
+}
 
 async function getLiveChart(symbol, tf) {
   const cfg = RANGE_MAP[tf] || RANGE_MAP['1M'];
@@ -310,7 +308,7 @@ async function getLiveChart(symbol, tf) {
   for (const host of ['query2.finance.yahoo.com', 'query1.finance.yahoo.com']) {
     try {
       const url = `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}?range=${cfg.range}&interval=${cfg.interval}`;
-      const json = await fetchJson(url, 7000);
+      const json = await fetchJson(url, 8000);
       const res = json?.chart?.result?.[0];
       const q = res?.indicators?.quote?.[0] || {};
       const ts = res?.timestamp || [];
@@ -319,9 +317,9 @@ async function getLiveChart(symbol, tf) {
       const lows = q.low || [];
       const closes = q.close || [];
 
-      const candles = [];
-      const values = [];
-      const timestamps = [];
+      const allCandles = [];
+      const allValues = [];
+      const allTs = [];
       for (let i = 0; i < closes.length; i++) {
         const c = closes[i];
         if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
@@ -329,18 +327,24 @@ async function getLiveChart(symbol, tf) {
         const h = typeof highs[i] === 'number' && Number.isFinite(highs[i]) && highs[i] > 0 ? Math.max(highs[i], o, c) : Math.max(o, c);
         const l = typeof lows[i] === 'number' && Number.isFinite(lows[i]) && lows[i] > 0 ? Math.min(lows[i], o, c) : Math.min(o, c);
         const t = ts[i] || 0;
-        candles.push({ t, o, h, l, c });
-        values.push(c);
-        timestamps.push(t);
+        allCandles.push({ t, o, h, l, c });
+        allValues.push(c);
+        allTs.push(t);
       }
+
+      // Compute authentic 180-period SMA over full lookback before slicing visible window
+      const fullSma180 = computeSma(allValues, 180);
+      const keep = Math.min(cfg.slice, allValues.length);
+      const start = Math.max(0, allValues.length - keep);
 
       const data = {
         symbol,
         tf,
         currency: res?.meta?.currency || 'EUR',
-        values,
-        timestamps,
-        candles
+        values: allValues.slice(start),
+        timestamps: allTs.slice(start),
+        candles: allCandles.slice(start),
+        sma180: fullSma180.slice(start)
       };
       chartCache.set(key, { ts: Date.now(), data });
       return data;
@@ -370,6 +374,14 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, data);
     }
 
+    if (urlObj.pathname === '/api/market-live') {
+      const code = (urlObj.searchParams.get('code') || '').toUpperCase();
+      if (!/^[A-Z]{2}$/.test(code)) return sendJson(res, 400, { error: 'Invalid market code' });
+      const data = await getMarketConstituentsLive(code);
+      if (!data) return sendJson(res, 404, { error: 'Unknown market' });
+      return sendJson(res, 200, data);
+    }
+
     if (urlObj.pathname === '/api/chart') {
       const symbol = urlObj.searchParams.get('symbol');
       const tf = urlObj.searchParams.get('tf') || '1M';
@@ -384,7 +396,6 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // Static file serving
     let relPath = urlObj.pathname === '/' ? 'index.html' : urlObj.pathname.replace(/^\/+/, '');
     const safePath = path.normalize(path.join(__dirname, relPath));
     if (!safePath.startsWith(__dirname)) {

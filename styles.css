@@ -468,7 +468,13 @@ body {
 .stock-list {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  overflow: hidden;
+  overflow-y: auto;
+  max-height: 460px;
+}
+
+.sma180-pill.active {
+  background: #2563eb;
+  color: #ffffff;
 }
 
 .stock-row {

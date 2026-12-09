@@ -1,24 +1,13 @@
-import { FX_PER_EUR, CURR_SYMBOL, buildMarketDataset, generateSeries } from './data/eu-markets.js';
+import { FX_PER_EUR, CURR_SYMBOL, buildMarketDataset } from './data/eu-markets.js';
 
 const { markets: MARKETS, allStocks: ALL_STOCKS, marketByCode: MARKET_BY_CODE, stockById: STOCK_BY_ID } = buildMarketDataset();
 const liveFx = { ...FX_PER_EUR };
 
-// Ensure extra timeframes (15m, 3M, 5Y) & OHLC cache maps exist on every market & stock
-MARKETS.forEach((m, idx) => {
-  m.history['15m'] = generateSeries(m.indexValue, m.changePct * 0.85, 36, m.seed + 15);
-  m.history['3M'] = generateSeries(m.indexValue, m.ytdPct * 0.55, 42, m.seed + 30);
-  m.history['5Y'] = generateSeries(m.indexValue, m.ytdPct * 2.4 + 12, 48, m.seed + 50);
-  m.candles = {};
-  m.stocks.forEach((st, sIdx) => {
-    st.historyByTf = {
-      '15m': generateSeries(st.p, st.c * 0.9, 32, m.seed + sIdx * 131 + 15),
-      '1D': generateSeries(st.p, st.c, 26, m.seed + sIdx * 131 + 1),
-      '1W': generateSeries(st.p, st.c * 1.8, 28, m.seed + sIdx * 131 + 2),
-      '1M': st.history,
-      '3M': generateSeries(st.p, st.c * 3.2 + (sIdx - 2) * 3, 36, m.seed + sIdx * 131 + 3),
-      '1Y': generateSeries(st.p, st.c * 5.0 + (sIdx - 2) * 6, 44, m.seed + sIdx * 131 + 5)
-    };
-    st.candles = {};
+// Initialize SMA-180 cache maps on every market & constituent (histories & 260-day baselines come from buildMarketDataset)
+MARKETS.forEach((m) => {
+  m.sma180 = {};
+  m.stocks.forEach((st) => {
+    st.sma180 = {};
   });
 });
 
@@ -49,10 +38,12 @@ const state = {
   marketSort: 'mcap_desc',
   marketViewMode: 'cards',
   selectedMarketCode: 'HU',
-  detailTf: '15m',
+  detailTf: '1M',
   detailChartType: 'candle', // 'line' | 'candle'
+  detailStockFilter: '',
   showSma: true,
-  modalTf: '15m',
+  showSma180: true,
+  modalTf: '1M',
   modalChartType: 'candle',
   heatmapMetric: 'day',
   screenerSearch: '',
@@ -261,14 +252,19 @@ function renderSwipeDots() {
 }
 
 // =========================================================================
-// LIVE BACKEND INTEGRATION (/api/live & /api/chart with OHLC Candles)
+// LIVE BACKEND INTEGRATION (/api/live, /api/market-live & /api/chart + SMA-180)
 // =========================================================================
 const loadedCharts = new Set();
+const loadedMarketConstituents = new Set();
 
 async function fetchLiveData(forceRefresh = false) {
   const label = document.getElementById('liveLabel');
   const dot = document.getElementById('liveDot');
   if (label) label.textContent = state.lang === 'de' ? 'Aktualisiere…' : 'Updating…';
+  if (forceRefresh) {
+    loadedCharts.clear();
+    loadedMarketConstituents.clear();
+  }
 
   try {
     const res = await fetch(`/api/live${forceRefresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
@@ -318,19 +314,59 @@ async function fetchLiveData(forceRefresh = false) {
     if (dot) dot.classList.remove('paused');
     if (label) label.textContent = `LIVE ${payload.stats.liveMarkets}/27 · ${timeStr}`;
 
+    const totalStocks = payload.stats.totalStocks || ALL_STOCKS.length;
     const footerEl = document.getElementById('footerDataSource');
     if (footerEl) {
-      footerEl.textContent = `Live aktiv: ${payload.stats.liveMarkets}/27 Märkte & ${payload.stats.liveStocks}/135 Aktien · EZB-FX (${payload.fx?.date || 'heute'})${payload.stats.eodhdEnabled ? ' · EODHD aktiv' : ''}`;
+      footerEl.textContent = `Live aktiv: ${payload.stats.liveMarkets}/27 Märkte · ${totalStocks} Index-Aktien · SMA-180 & EZB-FX (${payload.fx?.date || 'heute'})`;
     }
 
     checkAlerts();
     refreshAll();
     fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+    fetchMarketConstituentsIfLive(state.selectedMarketCode, forceRefresh);
   } catch {
     state.liveConnected = false;
     if (dot) dot.classList.add('paused');
     if (label) label.textContent = state.lang === 'de' ? 'Offline-Snapshot' : 'Offline Snapshot';
   }
+}
+
+async function fetchMarketConstituentsIfLive(code, force = false) {
+  const m = MARKET_BY_CODE[code];
+  if (!m || !state.liveConnected) return;
+  if (!force && loadedMarketConstituents.has(code)) return;
+  try {
+    const res = await fetch(`/api/market-live?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    let updated = 0;
+    for (const [id, upd] of Object.entries(data.stocks || {})) {
+      const st = STOCK_BY_ID[id];
+      if (!st) continue;
+      st.p = upd.p;
+      st.c = upd.c;
+      st.liveStatus = upd.liveStatus;
+      st.sourceSymbol = upd.sourceSymbol;
+      st.liveUpdatedAt = upd.updatedAt;
+      if (Array.isArray(upd.series1M) && upd.series1M.length >= 4) {
+        st.history = upd.series1M;
+        st.historyByTf['1M'] = upd.series1M;
+      }
+      updated++;
+    }
+    m.liveConstituentsCount = updated;
+    loadedMarketConstituents.add(code);
+    checkAlerts();
+    if (state.activeTab === 'markets' && state.selectedMarketCode === code) {
+      const activeEl = document.activeElement;
+      if (!activeEl || activeEl.id !== 'detailStockSearch') {
+        renderMarketDetail();
+      } else {
+        renderDetailStockRows(m);
+      }
+    }
+    if (state.activeTab === 'screener') renderScreener();
+  } catch {}
 }
 
 async function fetchMarketChartIfLive(code, tf) {
@@ -345,12 +381,18 @@ async function fetchMarketChartIfLive(code, tf) {
     if (Array.isArray(data.values) && data.values.length >= 3) {
       const last = data.values[data.values.length - 1];
       const scale = (m.indexMode === 'etf_proxy' && m.code !== 'RO' && last > 0) ? (m.indexValue / last) : 1;
-      m.history[tf] = scale === 1 ? data.values : data.values.map(v => v * scale);
+      const maxPts = tf === '15m' ? 48 : data.values.length;
+      const vals = data.values.slice(-maxPts);
+      m.history[tf] = scale === 1 ? vals : vals.map(v => v * scale);
       if (Array.isArray(data.candles) && data.candles.length >= 3) {
-        const sliced = tf === '15m' ? data.candles.slice(-48) : data.candles;
+        const sliced = data.candles.slice(-maxPts);
         m.candles[tf] = scale === 1 ? sliced : sliced.map(cd => ({
           t: cd.t, o: cd.o * scale, h: cd.h * scale, l: cd.l * scale, c: cd.c * scale
         }));
+      }
+      if (Array.isArray(data.sma180) && data.sma180.length >= 3) {
+        const smaSlice = data.sma180.slice(-maxPts);
+        m.sma180[tf] = scale === 1 ? smaSlice : smaSlice.map(v => v * scale);
       }
       loadedCharts.add(key);
       if (state.activeTab === 'markets' && state.selectedMarketCode === code && state.detailTf === tf) {
@@ -375,12 +417,18 @@ async function fetchStockChartIfLive(stockId, tf) {
     if (Array.isArray(data.values) && data.values.length >= 3) {
       const last = data.values[data.values.length - 1];
       const scale = (st.yCurr && st.yCurr !== st.currency && last > 0) ? (st.p / last) : 1;
-      st.historyByTf[tf] = scale === 1 ? data.values : data.values.map(v => v * scale);
+      const maxPts = tf === '15m' ? 48 : data.values.length;
+      const vals = data.values.slice(-maxPts);
+      st.historyByTf[tf] = scale === 1 ? vals : vals.map(v => v * scale);
       if (Array.isArray(data.candles) && data.candles.length >= 3) {
-        const sliced = tf === '15m' ? data.candles.slice(-48) : data.candles;
+        const sliced = data.candles.slice(-maxPts);
         st.candles[tf] = scale === 1 ? sliced : sliced.map(cd => ({
           t: cd.t, o: cd.o * scale, h: cd.h * scale, l: cd.l * scale, c: cd.c * scale
         }));
+      }
+      if (Array.isArray(data.sma180) && data.sma180.length >= 3) {
+        const smaSlice = data.sma180.slice(-maxPts);
+        st.sma180[tf] = scale === 1 ? smaSlice : smaSlice.map(v => v * scale);
       }
       loadedCharts.add(key);
       if (state.modalStockId === stockId && state.modalTf === tf) {
@@ -388,6 +436,38 @@ async function fetchStockChartIfLive(stockId, tf) {
       }
     }
   } catch {}
+}
+
+function getChartDataWithSma180(item, tf, isStock = false) {
+  const liveCandles = item.candles && item.candles[tf];
+  if (Array.isArray(liveCandles) && liveCandles.length >= 3) {
+    const closeVals = liveCandles.map(c => c.c);
+    const liveSma = item.sma180 && Array.isArray(item.sma180[tf]) && item.sma180[tf].length === closeVals.length
+      ? item.sma180[tf]
+      : calcSma(closeVals, 180);
+    return { candles: liveCandles, closeVals, sma180: liveSma };
+  }
+
+  const rawMap = isStock ? item.historyByTf : item.history;
+  const rawSeries = (rawMap && rawMap[tf]) || (isStock ? item.history : item.history['1M']);
+  const visibleSeries = tf === '15m' && rawSeries.length > 48 ? rawSeries.slice(-48) : rawSeries;
+  const candles = buildCandlesFromSeries(visibleSeries, tf);
+  const closeVals = candles.map(c => c.c);
+
+  let sma180;
+  if (tf === '15m' && rawSeries.length >= 48) {
+    sma180 = calcSma(rawSeries, 180).slice(-closeVals.length);
+  } else if ((tf === '1M' || tf === '3M' || tf === 'YTD' || tf === '1Y') && Array.isArray(item.dailyBaseline260) && item.dailyBaseline260.length >= closeVals.length) {
+    sma180 = calcSma(item.dailyBaseline260, 180).slice(-closeVals.length);
+  } else if (tf === '5Y' && rawSeries.length >= 180) {
+    sma180 = calcSma(rawSeries, 180).slice(-closeVals.length);
+  } else {
+    const raw15 = rawMap && rawMap['15m'];
+    sma180 = Array.isArray(raw15) && raw15.length >= closeVals.length
+      ? calcSma(raw15, 180).slice(-closeVals.length)
+      : calcSma(closeVals, 180);
+  }
+  return { candles, closeVals, sma180 };
 }
 
 // =========================================================================
@@ -433,7 +513,7 @@ function attachPointerScrub(canvas, padL, plotW, count, onMove, onLeave) {
   canvas.ontouchend = onLeave;
 }
 
-function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null) {
+function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = null, sma180Series = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height || !data.length) return;
@@ -444,9 +524,12 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
   const w = rect.width, h = rect.height;
   const padL = 8, padR = 54, padT = 10, padB = 20;
   const plotW = w - padL - padR, plotH = h - padT - padB;
-  const min = Math.min(...data), max = Math.max(...data), span = max - min || 1;
+  const allVals = [...data];
+  if (Array.isArray(sma180Series) && sma180Series.length === data.length) allVals.push(...sma180Series);
+  const min = Math.min(...allVals), max = Math.max(...allVals), span = max - min || 1;
   const lineColor = positive ? cssVar('--success') : cssVar('--error');
   const smaColor = cssVar('--warning') || '#d97706';
+  const sma180Color = state.theme === 'dark' ? '#60a5fa' : '#2563eb';
   const borderColor = cssVar('--border');
   const mutedColor = cssVar('--muted');
 
@@ -494,6 +577,18 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
     ctx.lineWidth = 2;
     ctx.stroke();
 
+    if (Array.isArray(sma180Series) && sma180Series.length === data.length) {
+      ctx.beginPath();
+      sma180Series.forEach((v, i) => {
+        const x = padL + (i / Math.max(1, sma180Series.length - 1)) * plotW;
+        const y = padT + plotH - ((v - min) / span) * plotH;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = sma180Color;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+    }
+
     if (Array.isArray(smaSeries) && smaSeries.length === data.length) {
       ctx.beginPath();
       smaSeries.forEach((v, i) => {
@@ -502,7 +597,7 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
         i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
       });
       ctx.strokeStyle = smaColor;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -533,8 +628,9 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
       render(idx);
       if (tooltipEl) {
         const chg = ((data[idx] - data[0]) / data[0]) * 100;
-        const smaTxt = smaSeries ? ` · SMA ${fmtIndex(smaSeries[idx])}` : '';
-        tooltipEl.textContent = `${label}: ${fmtIndex(data[idx])} (${fmtPct(chg)})${smaTxt}`;
+        const smaTxt = smaSeries ? ` · SMA5 ${fmtIndex(smaSeries[idx])}` : '';
+        const sma180Txt = sma180Series ? ` · SMA180 ${fmtIndex(sma180Series[idx])}` : '';
+        tooltipEl.textContent = `${label}: ${fmtIndex(data[idx])} (${fmtPct(chg)})${smaTxt}${sma180Txt}`;
         tooltipEl.classList.remove('hidden');
       }
     },
@@ -545,8 +641,8 @@ function drawDetailChart(canvas, data, positive, tooltipEl, label, smaSeries = n
   );
 }
 
-// Japanese Candlestick Chart Renderer (15m + all timeframes)
-function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null) {
+// Japanese Candlestick Chart Renderer (15m + all timeframes + SMA-180)
+function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null, sma180Series = null) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height || !candles.length) return;
@@ -559,12 +655,19 @@ function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null
   const padL = 8, padR = 54, padT = 10, padB = 20;
   const plotW = w - padL - padR, plotH = h - padT - padB;
 
-  const min = Math.min(...candles.map(c => c.l));
-  const max = Math.max(...candles.map(c => c.h));
+  const lows = candles.map(c => c.l);
+  const highs = candles.map(c => c.h);
+  if (Array.isArray(sma180Series) && sma180Series.length === candles.length) {
+    lows.push(...sma180Series);
+    highs.push(...sma180Series);
+  }
+  const min = Math.min(...lows);
+  const max = Math.max(...highs);
   const span = max - min || 1;
   const upColor = cssVar('--success') || '#16a34a';
   const downColor = cssVar('--error') || '#dc2626';
   const smaColor = cssVar('--warning') || '#d97706';
+  const sma180Color = state.theme === 'dark' ? '#60a5fa' : '#2563eb';
   const borderColor = cssVar('--border');
   const mutedColor = cssVar('--muted');
 
@@ -614,6 +717,18 @@ function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null
       ctx.fillRect(cx - bodyW / 2, topY, bodyW, bh);
     });
 
+    if (Array.isArray(sma180Series) && sma180Series.length === candles.length) {
+      ctx.beginPath();
+      sma180Series.forEach((v, i) => {
+        const cx = padL + (i + 0.5) * step;
+        const y = yOf(v);
+        i === 0 ? ctx.moveTo(cx, y) : ctx.lineTo(cx, y);
+      });
+      ctx.strokeStyle = sma180Color;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+    }
+
     if (Array.isArray(smaSeries) && smaSeries.length === candles.length) {
       ctx.beginPath();
       smaSeries.forEach((v, i) => {
@@ -650,7 +765,8 @@ function drawCandleChart(canvas, candles, tooltipEl, label, tf, smaSeries = null
         const cd = candles[idx];
         const tsTxt = fmtCandleTime(cd.t, tf);
         const dec = cd.c >= 1000 ? 0 : cd.c < 2 ? 3 : 2;
-        tooltipEl.textContent = `${tsTxt ? tsTxt + ' · ' : ''}O:${fmtNum(cd.o, dec)} H:${fmtNum(cd.h, dec)} L:${fmtNum(cd.l, dec)} C:${fmtNum(cd.c, dec)}`;
+        const sma180Txt = sma180Series ? ` · SMA180:${fmtNum(sma180Series[idx], dec)}` : '';
+        tooltipEl.textContent = `${tsTxt ? tsTxt + ' · ' : ''}O:${fmtNum(cd.o, dec)} H:${fmtNum(cd.h, dec)} L:${fmtNum(cd.l, dec)} C:${fmtNum(cd.c, dec)}${sma180Txt}`;
         tooltipEl.classList.remove('hidden');
       }
     },
@@ -786,8 +902,10 @@ function applyThemeAndControls() {
   document.getElementById('btnLangEN').classList.toggle('active', state.lang === 'en');
   document.getElementById('appTitle').textContent = state.lang === 'de' ? 'EuroBörse 27 — Alle EU-Aktienmärkte' : 'EuroBörse 27 — All EU Stock Markets';
   document.getElementById('appSubtitle').textContent = state.lang === 'de'
-    ? '27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE & Baltikum · 15m Kerzen & Live-Daten'
-    : '27 national EU exchanges incl. Hungary, Romania, CEE & Baltics · 15m Candles & Live Data';
+    ? `27 nationale EU-Börsen inkl. Ungarn, Rumänien, CEE & Baltikum · ${ALL_STOCKS.length} Index-Aktien · SMA-180 & KBV`
+    : `27 national EU exchanges incl. Hungary, Romania, CEE & Baltics · ${ALL_STOCKS.length} Index Stocks · SMA-180 & P/B`;
+  const stockBadge = document.getElementById('badgeStockTotal');
+  if (stockBadge) stockBadge.textContent = String(ALL_STOCKS.length);
 }
 
 function renderSummary() {
@@ -837,15 +955,21 @@ function getFilteredMarkets() {
   return list;
 }
 
+function selectMarket(code) {
+  state.selectedMarketCode = code;
+  state.detailStockFilter = '';
+  renderMarketsList();
+  renderMarketDetail();
+  fetchMarketChartIfLive(code, state.detailTf);
+  fetchMarketConstituentsIfLive(code);
+}
+
 function stepSelectedMarket(delta) {
   const list = getFilteredMarkets();
   if (!list.length) return;
   const idx = list.findIndex(m => m.code === state.selectedMarketCode);
   const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
-  state.selectedMarketCode = list[nextIdx].code;
-  renderMarketsList();
-  renderMarketDetail();
-  fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+  selectMarket(list[nextIdx].code);
   showSwipeToast(`${list[nextIdx].flag} ${countryName(list[nextIdx])} · ${list[nextIdx].indexName}`);
 }
 
@@ -885,7 +1009,7 @@ function renderMarketsList() {
         </div>
         <div class="mc-bottom">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-            <strong style="color:var(--fg);">${m.indexName}</strong> · ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')} · ${fmtMcapBn(m.mcapEurBn)}
+            <strong style="color:var(--fg);">${m.indexName}</strong> · ${m.stocks.length} Aktien · KBV ${fmtNum(m.pb, 2)}× · ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}
           </span>
           <canvas data-spark="${m.code}" class="spark-canvas"></canvas>
         </div>
@@ -903,12 +1027,13 @@ function renderMarketsList() {
       <tr data-market-code="${m.code}" style="cursor:pointer;${m.code === state.selectedMarketCode ? 'background:var(--surface-subtle);' : ''}">
         <td>
           <strong>${m.flag} ${countryName(m)}</strong> <span class="muted">(${m.currency})</span> ${openBadgeHtml(m.hours)}
-          <div class="muted" style="font-size:12px;">${m.exchange}</div>
+          <div class="muted" style="font-size:12px;">${m.exchange} · ${m.stocks.length} Titel</div>
         </td>
         <td><strong>${m.indexName}</strong> ${statusBadgeHtml(m.liveStatus, m.sourceSymbol || '')}</td>
         <td class="num tabular">${fmtIndex(m.indexValue)}</td>
         <td class="num tabular ${pctClass(m.changePct)}"><strong>${fmtPct(m.changePct)}</strong></td>
         <td class="num tabular ${pctClass(m.ytdPct)}">${fmtPct(m.ytdPct)}</td>
+        <td class="num tabular ${m.pb <= 1.2 ? 'pos' : ''}">${fmtNum(m.pb, 2)}×</td>
         <td class="num tabular">${fmtMcapBn(m.mcapEurBn)}</td>
       </tr>
     `).join('');
@@ -916,10 +1041,7 @@ function renderMarketsList() {
 
   document.querySelectorAll('[data-market-code]').forEach(el => {
     el.onclick = () => {
-      state.selectedMarketCode = el.dataset.marketCode;
-      renderMarketsList();
-      renderMarketDetail();
-      fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+      selectMarket(el.dataset.marketCode);
       if (window.innerWidth < 1024) {
         document.getElementById('marketDetailPane')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -938,12 +1060,39 @@ const DETAIL_TFS = [
   { id: '5Y', label: '5J' }
 ];
 
+function renderDetailStockRows(m) {
+  const listEl = document.getElementById('detailStockList');
+  if (!listEl) return;
+  const q = state.detailStockFilter.trim().toLowerCase();
+  const filtered = q
+    ? m.stocks.filter(st => `${st.t} ${st.n} ${st.s}`.toLowerCase().includes(q))
+    : m.stocks;
+
+  listEl.innerHTML = filtered.map(st => {
+    const watched = state.watchlist.includes(st.id);
+    const pbCls = st.pb < 1.0 ? 'pos' : '';
+    return `
+      <div class="stock-row">
+        <button type="button" data-open-stock="${st.id}" class="stock-row-btn">
+          <div style="font-size:13px;"><strong>${st.t}</strong> <span class="muted">${st.n}</span> ${statusBadgeHtml(st.liveStatus, st.sourceSymbol || '')}</div>
+          <div class="muted tabular" style="font-size:11.5px;">${st.s} · KGV ${fmtNum(st.pe, 1)} · <span class="${pbCls}">KBV ${fmtNum(st.pb, 2)}×</span> · Div ${fmtNum(st.d, 1)}%</div>
+        </button>
+        <div style="text-align:right;" class="tabular">
+          <div style="font-weight:600;font-size:13px;">${fmtPrice(st.p, st.currency)}</div>
+          <div style="font-size:12px;" class="${pctClass(st.c)}">${fmtPct(st.c)}</div>
+        </div>
+        <button type="button" data-toggle-watch="${st.id}" class="btn btn-subtle" style="padding:4px 7px;color:${watched ? 'var(--warning)' : 'var(--muted)'};">${watched ? '★' : '☆'}</button>
+      </div>`;
+  }).join('') || `<div class="muted" style="padding:14px;text-align:center;font-size:12px;">Keine Aktie im ${m.indexName} für „${state.detailStockFilter}“ gefunden.</div>`;
+
+  listEl.querySelectorAll('[data-open-stock]').forEach(b => b.onclick = () => openStockModal(b.dataset.openStock));
+  listEl.querySelectorAll('[data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
+}
+
 function renderMarketDetail() {
   const m = MARKET_BY_CODE[state.selectedMarketCode] || MARKETS[0];
   const pane = document.getElementById('marketDetailPane');
-  const series = m.history[state.detailTf] || m.history['1M'];
-  const candles = (m.candles && m.candles[state.detailTf]) || buildCandlesFromSeries(series, state.detailTf);
-  const closeVals = candles.map(c => c.c);
+  const { candles, closeVals, sma180 } = getChartDataWithSma180(m, state.detailTf, false);
   const periodPct = closeVals.length >= 2 ? ((closeVals[closeVals.length - 1] - closeVals[0]) / closeVals[0]) * 100 : m.changePct;
   const fxNote = m.currency === 'EUR' ? 'Eurozone (EUR)' : `1 EUR = ${fmtNum(liveFx[m.currency], 2)} ${m.currency}`;
 
@@ -953,6 +1102,14 @@ function renderMarketDetail() {
   const highVal = Math.max(...candles.map(c => c.h));
   const lowVal = Math.min(...candles.map(c => c.l));
   const smaSeries = state.showSma ? calcSma(closeVals, 5) : null;
+  const sma180Series = state.showSma180 ? sma180 : null;
+  const lastClose = closeVals[closeVals.length - 1] || m.indexValue;
+  const lastSma180 = sma180[sma180.length - 1] || lastClose;
+  const sma180DiffPct = lastSma180 > 0 ? ((lastClose - lastSma180) / lastSma180) * 100 : 0;
+
+  const liveBadgeNote = m.liveConstituentsCount
+    ? ` · ${m.liveConstituentsCount}/${m.stocks.length} Live`
+    : '';
 
   pane.innerHTML = `
     <div id="detailSwipeHeader" style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
@@ -991,22 +1148,26 @@ function renderMarketDetail() {
       <div class="segmented tf-strip">
         ${DETAIL_TFS.map(tf => `<button data-dtf="${tf.id}" class="dtf-btn ${state.detailTf === tf.id ? 'active' : ''}">${tf.label}</button>`).join('')}
       </div>
-      <button id="btnToggleSma" type="button" class="pill ${state.showSma ? 'active' : ''}" style="padding:3px 8px;">SMA-5</button>
+      <div style="display:flex;gap:4px;">
+        <button id="btnToggleSma" type="button" class="pill ${state.showSma ? 'active' : ''}" style="padding:3px 7px;">SMA-5</button>
+        <button id="btnToggleSma180" type="button" class="pill sma180-pill ${state.showSma180 ? 'active' : ''}" style="padding:3px 7px;">SMA-180</button>
+      </div>
     </div>
 
     <div class="tabular muted" style="font-size:11.5px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;">
+      <span>SMA-180: <strong style="color:${state.theme === 'dark' ? '#60a5fa' : '#2563eb'};">${fmtIndex(lastSma180)}</strong> (<span class="${pctClass(sma180DiffPct)}">${fmtPct(sma180DiffPct)}</span>)</span>
       <span>RSI-14: <strong class="${rsiCls}">${fmtNum(rsi, 0)} (${rsiLabel})</strong></span>
-      <span>Hoch ${fmtIndex(highVal)} / Tief ${fmtIndex(lowVal)} (${fmtPct(periodPct)})</span>
+      <span>H ${fmtIndex(highVal)} / T ${fmtIndex(lowVal)} (${fmtPct(periodPct)})</span>
     </div>
 
-    <div class="chart-box" style="height:210px;">
+    <div class="chart-box" style="height:215px;">
       <canvas id="detailChartCanvas"></canvas>
       <div id="detailChartTooltip" class="chart-tooltip hidden tabular"></div>
     </div>
 
     <div class="detail-metrics">
       <div class="metric-box"><div class="kpi-label">Marktkapitalisierung</div><div class="tabular" style="font-weight:600;">${fmtMcapBn(m.mcapEurBn)}</div></div>
-      <div class="metric-box"><div class="kpi-label">Ø KGV / Dividende</div><div class="tabular" style="font-weight:600;">${fmtNum(m.pe, 1)} · ${fmtNum(m.divYield, 1)}%</div></div>
+      <div class="metric-box"><div class="kpi-label">Ø KGV / KBV / Div.</div><div class="tabular" style="font-weight:600;">${fmtNum(m.pe, 1)} · <span class="${m.pb <= 1.2 ? 'pos' : ''}">${fmtNum(m.pb, 2)}×</span> · ${fmtNum(m.divYield, 1)}%</div></div>
       <div class="metric-box"><div class="kpi-label">Währung (EZB Live-FX)</div><div style="font-weight:600;">${fxNote}</div></div>
       <div class="metric-box"><div class="kpi-label">Handelszeit</div><div class="tabular" style="font-weight:600;">${m.hours}</div></div>
     </div>
@@ -1014,29 +1175,24 @@ function renderMarketDetail() {
     <p class="muted" style="margin:0;font-size:12.5px;">${state.lang === 'de' ? m.summaryDE : m.summaryEN}</p>
 
     <div>
-      <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
-        <strong>5 Leitwerte an dieser Börse</strong>
-        <span class="muted">${state.currencyMode === 'EUR' ? 'Kurse in EUR' : `Kurse in ${m.currency}`}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;margin-bottom:6px;flex-wrap:wrap;">
+        <strong>Alle ${m.stocks.length} Index-Aktien (${m.indexName})</strong>
+        <span class="muted">${state.currencyMode === 'EUR' ? 'Kurse in EUR' : `Kurse in ${m.currency}`}${liveBadgeNote}</span>
       </div>
-      <div class="stock-list">
-        ${m.stocks.map(st => {
-          const watched = state.watchlist.includes(st.id);
-          return `
-            <div class="stock-row">
-              <button type="button" data-open-stock="${st.id}" class="stock-row-btn">
-                <div style="font-size:13px;"><strong>${st.t}</strong> <span class="muted">${st.n}</span> ${statusBadgeHtml(st.liveStatus, st.sourceSymbol || '')}</div>
-                <div class="muted" style="font-size:11.5px;">${st.s} · KGV ${fmtNum(st.pe, 1)} · Div ${fmtNum(st.d, 1)}%</div>
-              </button>
-              <div style="text-align:right;" class="tabular">
-                <div style="font-weight:600;font-size:13px;">${fmtPrice(st.p, st.currency)}</div>
-                <div style="font-size:12px;" class="${pctClass(st.c)}">${fmtPct(st.c)}</div>
-              </div>
-              <button type="button" data-toggle-watch="${st.id}" class="btn btn-subtle" style="padding:4px 7px;color:${watched ? 'var(--warning)' : 'var(--muted)'};">${watched ? '★' : '☆'}</button>
-            </div>`;
-        }).join('')}
-      </div>
+      ${m.stocks.length > 8 ? `<input id="detailStockSearch" type="search" class="input" style="width:100%;margin-bottom:6px;padding:6px 9px;font-size:12.5px;" placeholder="Im ${m.indexName} filtern (Ticker, Name, Sektor)..." value="${state.detailStockFilter.replace(/"/g, '&quot;')}" />` : ''}
+      <div id="detailStockList" class="stock-list"></div>
     </div>
   `;
+
+  renderDetailStockRows(m);
+
+  const dSearch = document.getElementById('detailStockSearch');
+  if (dSearch) {
+    dSearch.oninput = (e) => {
+      state.detailStockFilter = e.target.value;
+      renderDetailStockRows(m);
+    };
+  }
 
   document.getElementById('btnPrevMarket').onclick = () => stepSelectedMarket(-1);
   document.getElementById('btnNextMarket').onclick = () => stepSelectedMarket(1);
@@ -1051,6 +1207,10 @@ function renderMarketDetail() {
     state.showSma = !state.showSma;
     renderMarketDetail();
   };
+  document.getElementById('btnToggleSma180').onclick = () => {
+    state.showSma180 = !state.showSma180;
+    renderMarketDetail();
+  };
   pane.querySelectorAll('.dtype-btn').forEach(b => b.onclick = () => {
     state.detailChartType = b.dataset.dtype;
     renderMarketDetail();
@@ -1061,8 +1221,6 @@ function renderMarketDetail() {
     renderMarketDetail();
     fetchMarketChartIfLive(m.code, state.detailTf);
   });
-  pane.querySelectorAll('[data-open-stock]').forEach(b => b.onclick = () => openStockModal(b.dataset.openStock));
-  pane.querySelectorAll('[data-toggle-watch]').forEach(b => b.onclick = () => toggleWatchlist(b.dataset.toggleWatch));
 
   // Swipe left/right on market detail header to switch between EU countries
   const hdr = document.getElementById('detailSwipeHeader');
@@ -1083,9 +1241,9 @@ function renderMarketDetail() {
     const canvas = document.getElementById('detailChartCanvas');
     const tip = document.getElementById('detailChartTooltip');
     if (state.detailChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries);
+      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries, sma180Series);
     } else {
-      drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries);
+      drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries, sma180Series);
     }
   });
 }
@@ -1095,28 +1253,58 @@ function renderHeatmap() {
   const regions = ['cee', 'baltic', 'west', 'south', 'north'];
   document.getElementById('heatmapContainer').innerHTML = regions.map(reg => {
     const list = MARKETS.filter(m => m.region === reg);
+    const avgVal = list.reduce((s, m) => s + (
+      state.heatmapMetric === 'day' ? m.changePct
+        : state.heatmapMetric === 'ytd' ? m.ytdPct
+        : state.heatmapMetric === 'pb' ? m.pb
+        : m.divYield
+    ), 0) / list.length;
+    const avgLabel = state.heatmapMetric === 'pb'
+      ? `Ø KBV ${fmtNum(avgVal, 2)}×`
+      : state.heatmapMetric === 'div'
+        ? `Ø ${fmtNum(avgVal, 1)}%`
+        : `Ø ${fmtPct(avgVal)}`;
     return `
       <div>
         <div style="display:flex;justify-content:space-between;font-size:13px;">
           <strong>${REGION_LABELS[state.lang][reg]} (${list.length})</strong>
-          <span class="muted tabular">Ø ${fmtPct(list.reduce((s, m) => s + (state.heatmapMetric === 'day' ? m.changePct : state.heatmapMetric === 'ytd' ? m.ytdPct : m.divYield), 0) / list.length)}</span>
+          <span class="muted tabular">${avgLabel}</span>
         </div>
         <div class="hm-grid">
           ${list.map(m => {
-            const val = state.heatmapMetric === 'day' ? m.changePct : state.heatmapMetric === 'ytd' ? m.ytdPct : m.divYield;
-            const clr = state.heatmapMetric === 'div' ? 'var(--primary)' : (val >= 0 ? 'var(--success)' : 'var(--error)');
+            const val = state.heatmapMetric === 'day' ? m.changePct
+              : state.heatmapMetric === 'ytd' ? m.ytdPct
+              : state.heatmapMetric === 'pb' ? m.pb
+              : m.divYield;
+            const clr = state.heatmapMetric === 'div'
+              ? 'var(--primary)'
+              : state.heatmapMetric === 'pb'
+                ? (val <= 1.25 ? 'var(--success)' : val >= 2.2 ? 'var(--warning)' : 'var(--primary)')
+                : (val >= 0 ? 'var(--success)' : 'var(--error)');
             const pctMix = state.heatmapMetric === 'div'
               ? Math.min(30, Math.max(8, Math.round(val * 4)))
-              : Math.min(32, Math.max(8, Math.round(Math.abs(val) * (state.heatmapMetric === 'day' ? 18 : 1.3))));
+              : state.heatmapMetric === 'pb'
+                ? Math.min(30, Math.max(10, Math.round((3.2 - Math.min(2.6, val)) * 12)))
+                : Math.min(32, Math.max(8, Math.round(Math.abs(val) * (state.heatmapMetric === 'day' ? 18 : 1.3))));
+            const formattedVal = state.heatmapMetric === 'pb'
+              ? `${fmtNum(val, 2)}×`
+              : state.heatmapMetric === 'div'
+                ? `${fmtNum(val, 1)}%`
+                : fmtPct(val);
+            const valCls = state.heatmapMetric === 'pb'
+              ? (val <= 1.25 ? 'pos' : '')
+              : state.heatmapMetric === 'div'
+                ? ''
+                : pctClass(val);
             return `
               <button type="button" data-hm-code="${m.code}" class="hm-tile" style="background:color-mix(in srgb, ${clr} ${pctMix}%, var(--bg));">
                 <div style="display:flex;justify-content:space-between;font-size:12px;">
                   <strong>${m.flag} ${countryName(m)}</strong>
                   <span class="muted">${m.currency}</span>
                 </div>
-                <div class="muted" style="font-size:11.5px;margin-top:2px;">${m.indexName}</div>
+                <div class="muted" style="font-size:11.5px;margin-top:2px;">${m.indexName} · ${m.stocks.length} Titel</div>
                 <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px;" class="tabular">
-                  <strong style="font-size:15px;" class="${state.heatmapMetric === 'div' ? '' : pctClass(val)}">${state.heatmapMetric === 'div' ? fmtNum(val, 1) + '%' : fmtPct(val)}</strong>
+                  <strong style="font-size:15px;" class="${valCls}">${formattedVal}</strong>
                   <span class="muted" style="font-size:11.5px;">${fmtMcapBn(m.mcapEurBn)}</span>
                 </div>
               </button>`;
@@ -1127,7 +1315,10 @@ function renderHeatmap() {
 
   document.querySelectorAll('[data-hm-code]').forEach(b => b.onclick = () => {
     state.selectedMarketCode = b.dataset.hmCode;
+    state.detailStockFilter = '';
     switchTab('markets');
+    fetchMarketChartIfLive(state.selectedMarketCode, state.detailTf);
+    fetchMarketConstituentsIfLive(state.selectedMarketCode);
   });
 }
 
@@ -1135,7 +1326,7 @@ function initScreenerDropdowns() {
   const cSel = document.getElementById('screenerCountry');
   const sSel = document.getElementById('screenerSector');
   cSel.innerHTML = `<option value="all">Alle 27 EU-Länder</option>` +
-    [...MARKETS].sort((a, b) => a.nameDE.localeCompare(b.nameDE)).map(m => `<option value="${m.code}">${m.flag} ${m.nameDE} (${m.indexName})</option>`).join('');
+    [...MARKETS].sort((a, b) => a.nameDE.localeCompare(b.nameDE)).map(m => `<option value="${m.code}">${m.flag} ${m.nameDE} (${m.indexName} · ${m.stocks.length})</option>`).join('');
   sSel.innerHTML = `<option value="all">Alle Sektoren</option>` +
     [...new Set(ALL_STOCKS.map(s => s.s))].sort().map(s => `<option value="${s}">${s}</option>`).join('');
 }
@@ -1146,6 +1337,7 @@ function renderScreener() {
     const m = MARKET_BY_CODE[st.marketCode];
     if (state.screenerCountry !== 'all' && st.marketCode !== state.screenerCountry) return false;
     if (state.screenerSector !== 'all' && st.s !== state.screenerSector) return false;
+    if (state.screenerTier === 'under_book' && !(st.pb > 0 && st.pb < 1.2)) return false;
     if (state.screenerTier === 'small' && m.tier !== 'small') return false;
     if (state.screenerTier === 'cee_baltic' && m.region !== 'cee' && m.region !== 'baltic') return false;
     if (q && !`${st.t} ${st.n} ${st.s} ${m.nameDE} ${m.nameEN} ${m.indexName} ${m.exchange}`.toLowerCase().includes(q)) return false;
@@ -1154,13 +1346,15 @@ function renderScreener() {
   list.sort((a, b) => {
     if (state.screenerSort === 'chg_desc') return b.c - a.c;
     if (state.screenerSort === 'chg_asc') return a.c - b.c;
+    if (state.screenerSort === 'pb_asc') return a.pb - b.pb;
+    if (state.screenerSort === 'pb_desc') return b.pb - a.pb;
     if (state.screenerSort === 'div_desc') return b.d - a.d;
     if (state.screenerSort === 'pe_asc') return a.pe - b.pe;
     return b.m - a.m;
   });
 
   document.querySelectorAll('.stier-btn').forEach(b => b.classList.toggle('active', b.dataset.stier === state.screenerTier));
-  document.getElementById('screenerCount').textContent = `${list.length} / 135 Aktien`;
+  document.getElementById('screenerCount').textContent = `${list.length} / ${ALL_STOCKS.length} Index-Aktien`;
   document.getElementById('screenerTableBody').innerHTML = list.map(st => {
     const m = MARKET_BY_CODE[st.marketCode];
     const watched = state.watchlist.includes(st.id);
@@ -1172,11 +1366,12 @@ function renderScreener() {
             <div class="muted" style="font-size:12px;">${st.n}</div>
           </button>
         </td>
-        <td>${m.flag} ${countryName(m)}<div class="muted" style="font-size:11.5px;">${m.mic} · ${m.currency}</div></td>
+        <td>${m.flag} ${countryName(m)}<div class="muted" style="font-size:11.5px;">${m.indexName} · ${m.currency}</div></td>
         <td>${st.s}</td>
         <td class="num tabular"><strong>${fmtPrice(st.p, st.currency)}</strong></td>
         <td class="num tabular ${pctClass(st.c)}"><strong>${fmtPct(st.c)}</strong></td>
         <td class="num tabular">${fmtNum(st.pe, 1)}</td>
+        <td class="num tabular ${st.pb < 1.0 ? 'pos' : ''}"><strong>${fmtNum(st.pb, 2)}×</strong></td>
         <td class="num tabular">${fmtNum(st.d, 1)}%</td>
         <td class="num tabular">${fmtMcapBn(st.m)}</td>
         <td class="num">
@@ -1381,27 +1576,43 @@ function renderPortfolioAndWatchlist() {
 }
 
 // =========================================================================
-// STOCK MODAL + 15m CANDLES & TIMEFRAMES
+// STOCK MODAL + 15m CANDLES, TIMEFRAMES & SMA-180
 // =========================================================================
 function renderModalChart() {
   const st = STOCK_BY_ID[state.modalStockId];
   if (!st) return;
   document.querySelectorAll('.mtf-btn').forEach(b => b.classList.toggle('active', b.dataset.mtf === state.modalTf));
   document.querySelectorAll('.mtype-btn').forEach(b => b.classList.toggle('active', b.dataset.mtype === state.modalChartType));
+  const smaBtn = document.getElementById('btnModalSma180');
+  if (smaBtn) {
+    smaBtn.classList.add('sma180-pill');
+    smaBtn.classList.toggle('active', state.showSma180);
+  }
 
-  const series = (st.historyByTf && st.historyByTf[state.modalTf]) || st.history;
-  const candles = (st.candles && st.candles[state.modalTf]) || buildCandlesFromSeries(series, state.modalTf);
-  const closes = candles.map(c => c.c);
+  const { candles, closeVals: closes, sma180 } = getChartDataWithSma180(st, state.modalTf, true);
   const sma = calcSma(closes, 5);
+  const sma180Series = state.showSma180 ? sma180 : null;
+  const lastClose = closes[closes.length - 1] || st.p;
+  const lastSma180 = sma180[sma180.length - 1] || lastClose;
+  const diffPct = lastSma180 > 0 ? ((lastClose - lastSma180) / lastSma180) * 100 : 0;
+  const rsi = calcRsi(closes, 14);
+  const infoEl = document.getElementById('modalSmaInfo');
+  if (infoEl) {
+    const smaClr = state.theme === 'dark' ? '#60a5fa' : '#2563eb';
+    infoEl.innerHTML = `
+      <span>SMA-180: <strong style="color:${smaClr};">${fmtPrice(lastSma180, st.currency)}</strong> (<span class="${pctClass(diffPct)}">${fmtPct(diffPct)}</span>)</span>
+      <span>RSI-14: <strong>${fmtNum(rsi, 0)}</strong></span>`;
+  }
+
   const canvas = document.getElementById('modalChartCanvas');
   const tip = document.getElementById('modalChartTooltip');
 
   requestAnimationFrame(() => {
     if (state.modalChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma);
+      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma, sma180Series);
     } else {
       const chg = closes.length >= 2 ? closes[closes.length - 1] - closes[0] : st.c;
-      drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma);
+      drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma, sma180Series);
     }
   });
 }
@@ -1411,11 +1622,11 @@ function openStockModal(stockId) {
   if (!st) return;
   const m = MARKET_BY_CODE[st.marketCode];
   state.modalStockId = stockId;
-  document.getElementById('modalStockBadge').textContent = `${m.flag} ${countryName(m)} · ${m.exchange} (${m.mic}) · ${st.s}${st.sourceSymbol ? ` · Live: ${st.sourceSymbol}` : ''}`;
+  document.getElementById('modalStockBadge').textContent = `${m.flag} ${countryName(m)} · ${m.exchange} (${m.indexName}) · ${st.s}${st.sourceSymbol ? ` · Live: ${st.sourceSymbol}` : ''}`;
   document.getElementById('modalStockTitle').textContent = `${st.t} — ${st.n}`;
   document.getElementById('modalPrice').textContent = `${fmtPrice(st.p, st.currency)} (${fmtPct(st.c)})`;
-  document.getElementById('modalMetrics').textContent = `${fmtNum(st.pe, 1)} / ${fmtNum(st.d, 1)}%`;
-  document.getElementById('modalMcap').textContent = fmtMcapBn(st.m);
+  document.getElementById('modalMetrics').innerHTML = `${fmtNum(st.pe, 1)} / <span class="${st.pb < 1.0 ? 'pos' : ''}">${fmtNum(st.pb, 2)}×</span>`;
+  document.getElementById('modalMcap').textContent = `${fmtNum(st.d, 1)}% · ${fmtMcapBn(st.m)}`;
 
   const qtyInput = document.getElementById('modalQty');
   qtyInput.value = st.p > 1000 ? 1 : 10;
@@ -1542,7 +1753,11 @@ document.getElementById('btnOnlyOpen').onclick = () => { state.onlyOpenFilter = 
 document.querySelectorAll('.hm-metric-btn').forEach(b => b.onclick = () => { state.heatmapMetric = b.dataset.hm; renderHeatmap(); });
 
 document.getElementById('stockSearch').oninput = (e) => { state.screenerSearch = e.target.value; renderScreener(); };
-document.getElementById('screenerCountry').onchange = (e) => { state.screenerCountry = e.target.value; renderScreener(); };
+document.getElementById('screenerCountry').onchange = (e) => {
+  state.screenerCountry = e.target.value;
+  renderScreener();
+  if (state.screenerCountry !== 'all') fetchMarketConstituentsIfLive(state.screenerCountry);
+};
 document.getElementById('screenerSector').onchange = (e) => { state.screenerSector = e.target.value; renderScreener(); };
 document.getElementById('screenerSort').onchange = (e) => { state.screenerSort = e.target.value; renderScreener(); };
 document.querySelectorAll('.stier-btn').forEach(b => b.onclick = () => { state.screenerTier = b.dataset.stier; renderScreener(); });
@@ -1569,6 +1784,10 @@ document.querySelectorAll('.mtype-btn').forEach(b => b.onclick = () => {
   state.modalChartType = b.dataset.mtype;
   renderModalChart();
 });
+document.getElementById('btnModalSma180').onclick = () => {
+  state.showSma180 = !state.showSma180;
+  renderModalChart();
+};
 
 document.getElementById('btnDismissAlerts').onclick = () => {
   state.alerts.forEach(a => { if (a.triggered) a.dismissed = true; });
