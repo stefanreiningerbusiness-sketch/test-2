@@ -439,6 +439,10 @@ const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
+    if (urlObj.pathname === '/health') {
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (urlObj.pathname === '/api/live') {
       const force = urlObj.searchParams.get('refresh') === '1';
       const data = await getLiveSnapshot(force);
