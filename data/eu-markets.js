@@ -919,6 +919,170 @@ export const RAW_MARKETS = [
   }
 ];
 
+// Extended EU-27 Mid-Cap & Prime Market Universe (MDAX/SDAX, ATX Prime, SBF 120, AMX, mWIG40, OMX Mid, CEE & Med)
+const EXTRA_EU_MIDCAPS = {
+  DE: [
+    ['LHA', 'LHA.DE', 'Deutsche Lufthansa AG', 'Industrie', 6.85, 0.74, 8.2, 6.2, 0.78, 4.4],
+    ['TKA', 'TKA.DE', 'thyssenkrupp AG', 'Industrie', 4.65, 1.12, 2.9, 8.5, 0.26, 3.2],
+    ['EVK', 'EVK.DE', 'Evonik Industries AG', 'Rohstoffe', 19.40, 0.42, 9.0, 12.8, 0.94, 6.0],
+    ['FPE3', 'FPE3.DE', 'FUCHS SE Vz.', 'Rohstoffe', 43.20, 0.35, 5.8, 18.4, 6.10, 2.6],
+    ['LEG', 'LEG.DE', 'LEG Immobilien SE', 'Immobilien', 82.50, 0.61, 6.1, 14.5, 0.92, 3.0],
+    ['PUM', 'PUM.DE', 'PUMA SE', 'Konsum', 42.80, -0.45, 6.4, 19.2, 2.45, 1.9],
+    ['BOSS', 'BOSS.DE', 'HUGO BOSS AG', 'Konsum', 43.60, 0.58, 3.0, 12.1, 2.20, 3.1],
+    ['KGX', 'KGX.DE', 'KION GROUP AG', 'Industrie', 36.40, 0.92, 4.8, 11.4, 0.84, 2.0],
+    ['AFX', 'AFX.DE', 'Carl Zeiss Meditec', 'Gesundheit', 58.20, 0.44, 5.2, 24.5, 2.55, 1.8],
+    ['NEM', 'NEM.DE', 'Nemetschek SE', 'Technologie', 102.40, 1.18, 11.8, 48.0, 14.20, 0.5],
+    ['AIXA', 'AIXA.DE', 'AIXTRON SE', 'Technologie', 15.80, 1.45, 1.8, 14.2, 2.15, 2.5],
+    ['NDA', 'NDA.DE', 'Aurubis AG', 'Rohstoffe', 78.60, 0.66, 3.5, 10.8, 0.82, 1.8],
+    ['G1A', 'G1A.DE', 'GEA Group AG', 'Industrie', 48.90, 0.52, 8.4, 18.6, 3.25, 2.1],
+    ['LXS', 'LXS.DE', 'LANXESS AG', 'Rohstoffe', 26.40, 0.78, 2.3, 15.2, 0.54, 0.4],
+    ['FRA', 'FRA.DE', 'Fraport AG', 'Industrie', 58.40, 0.34, 5.4, 11.8, 1.25, 0.0],
+    ['HAG', 'HAG.DE', 'HENSOLDT AG', 'Industrie', 42.50, 2.15, 4.9, 26.4, 5.80, 1.0],
+    ['R3NK', 'R3NK.DE', 'RENK Group AG', 'Industrie', 26.80, 1.92, 2.7, 22.1, 4.90, 1.1],
+    ['KTN', 'KTN.DE', 'Kontron AG', 'Technologie', 19.60, 0.85, 1.2, 13.4, 1.95, 2.6],
+    ['BC8', 'BC8.DE', 'Bechtle AG', 'Technologie', 35.40, 0.48, 4.5, 16.8, 2.40, 2.0],
+    ['GXI', 'GXI.DE', 'Gerresheimer AG', 'Gesundheit', 76.80, 0.31, 2.6, 17.5, 1.65, 1.6],
+    ['KBX', 'KBX.DE', 'Knorr-Bremse AG', 'Industrie', 76.20, 0.55, 12.3, 19.4, 4.10, 2.2],
+    ['TLX', 'TLX.DE', 'Talanx AG', 'Finanzen', 84.50, 0.72, 21.8, 11.6, 1.95, 2.8],
+    ['8TRA', '8TRA.DE', 'TRATON SE', 'Industrie', 31.40, 0.64, 15.7, 5.6, 0.92, 4.8],
+    ['EVD', 'EVD.DE', 'CTS Eventim AG', 'Konsum', 92.60, 0.88, 8.9, 28.4, 9.50, 1.6]
+  ],
+  AT: [
+    ['FLU', 'FLU.VI', 'Flughafen Wien AG', 'Industrie', 52.80, 0.45, 4.4, 19.2, 2.75, 2.5],
+    ['POS', 'POS.VI', 'PORR AG', 'Industrie', 18.40, 0.82, 0.72, 7.8, 0.88, 4.1],
+    ['PAL', 'PAL.VI', 'PALFINGER AG', 'Industrie', 22.60, 0.54, 0.80, 8.2, 1.08, 4.6],
+    ['FACC', 'FACC.VI', 'FACC AG', 'Industrie', 6.85, 0.73, 0.31, 16.4, 0.95, 0.0],
+    ['AGR', 'AGR.VI', 'AGRANA Beteiligungs-AG', 'Konsum', 11.90, 0.17, 0.74, 11.4, 0.58, 7.6],
+    ['SEM', 'SEM.VI', 'Semperit AG Holding', 'Industrie', 12.40, 0.32, 0.26, 13.8, 0.62, 4.0],
+    ['ZAG', 'ZAG.VI', 'Zumtobel Group AG', 'Industrie', 5.45, 0.18, 0.24, 9.6, 0.56, 4.6],
+    ['AMAG', 'AMAG.VI', 'AMAG Austria Metall AG', 'Rohstoffe', 25.80, 0.39, 0.91, 14.2, 1.22, 4.7],
+    ['FQT', 'FQT.VI', 'Frequentis AG', 'Technologie', 29.40, 0.68, 0.39, 17.5, 2.45, 0.8],
+    ['MMK', 'MMK.VI', 'Mayr-Melnhof Karton AG', 'Rohstoffe', 86.20, 0.41, 1.72, 15.8, 0.91, 1.8]
+  ],
+  FR: [
+    ['AF', 'AF.PA', 'Air France-KLM SA', 'Industrie', 8.90, 0.68, 2.3, 4.8, 1.85, 0.0],
+    ['ALO', 'ALO.PA', 'Alstom SA', 'Industrie', 21.40, 1.05, 9.8, 16.2, 1.04, 0.0],
+    ['AMUN', 'AMUN.PA', 'Amundi SA', 'Finanzen', 66.80, 0.42, 13.6, 10.4, 1.18, 6.1],
+    ['GTT', 'GTT.PA', 'Gaztransport & Technigaz', 'Energie', 138.40, 0.84, 5.1, 16.5, 11.40, 5.4],
+    ['SPIE', 'SPIE.PA', 'SPIE SA', 'Industrie', 34.60, 0.52, 5.8, 14.8, 2.95, 2.6],
+    ['NEX', 'NEX.PA', 'Nexans SA', 'Industrie', 114.20, 1.15, 5.0, 15.2, 2.65, 2.0],
+    ['SOP', 'SOP.PA', 'Sopra Steria Group', 'Technologie', 194.50, 0.48, 4.0, 12.6, 1.95, 2.4],
+    ['FDJ', 'FDJ.PA', 'FDJ United', 'Konsum', 37.80, 0.26, 7.0, 16.4, 5.90, 4.7],
+    ['RXL', 'RXL.PA', 'Rexel SA', 'Industrie', 25.40, 0.51, 7.6, 10.2, 1.42, 4.7],
+    ['ELIS', 'ELIS.PA', 'Elis SA', 'Industrie', 20.80, 0.34, 4.9, 12.1, 1.38, 2.1],
+    ['BIM', 'BIM.PA', 'bioMérieux SA', 'Gesundheit', 106.50, 0.46, 12.6, 26.8, 3.15, 0.8],
+    ['IPN', 'IPN.PA', 'Ipsen SA', 'Gesundheit', 112.80, 0.38, 9.4, 13.5, 2.40, 1.1]
+  ],
+  NL: [
+    ['AALB', 'AALB.AS', 'Aalberts N.V.', 'Industrie', 36.20, 0.55, 4.0, 12.4, 1.52, 3.1],
+    ['ARCAD', 'ARCAD.AS', 'Arcadis N.V.', 'Industrie', 58.60, 0.62, 5.3, 18.8, 3.90, 1.5],
+    ['SBMO', 'SBMO.AS', 'SBM Offshore N.V.', 'Energie', 17.80, 0.79, 3.2, 8.9, 0.92, 4.5],
+    ['BFIT', 'BFIT.AS', 'Basic-Fit N.V.', 'Konsum', 22.40, 0.91, 1.5, 24.0, 3.80, 0.0],
+    ['FLOW', 'FLOW.AS', 'Flow Traders Ltd.', 'Finanzen', 21.80, 0.64, 0.95, 11.2, 1.48, 3.8],
+    ['TWEKA', 'TWEKA.AS', 'TKH Group N.V.', 'Technologie', 37.40, 0.43, 1.5, 12.6, 1.85, 4.0],
+    ['VPK', 'VPK.AS', 'Koninklijke Vopak N.V.', 'Energie', 42.60, 0.38, 5.2, 12.1, 1.62, 3.5],
+    ['LIGHT', 'LIGHT.AS', 'Signify N.V.', 'Industrie', 22.80, 0.29, 2.9, 9.4, 1.02, 6.8]
+  ],
+  IT: [
+    ['DLG', 'DLG.MI', "De'Longhi S.p.A.", 'Konsum', 31.40, 0.64, 4.7, 15.8, 2.45, 2.2],
+    ['TGYM', 'TGYM.MI', 'Technogym S.p.A.', 'Konsum', 10.60, 0.52, 2.1, 21.4, 5.60, 2.5],
+    ['REY', 'REY.MI', 'Reply S.p.A.', 'Technologie', 152.80, 0.88, 5.7, 25.4, 4.85, 0.7],
+    ['DAN', 'DAN.MI', 'Danieli & C. S.p.A.', 'Industrie', 28.40, 0.42, 2.2, 9.6, 0.85, 1.1],
+    ['BGN', 'BGN.MI', 'Banca Generali S.p.A.', 'Finanzen', 44.80, 0.56, 5.2, 12.8, 4.10, 5.2],
+    ['LTMC', 'LTMC.MI', 'Lottomatica Group S.p.A.', 'Konsum', 13.80, 0.74, 3.5, 13.4, 6.20, 2.2],
+    ['CRL', 'CRL.MI', 'Carel Industries S.p.A.', 'Industrie', 19.20, 0.35, 2.2, 26.2, 5.90, 1.0],
+    ['SOL', 'SOL.MI', 'SOL S.p.A.', 'Rohstoffe', 37.60, 0.28, 3.4, 21.8, 3.40, 1.0]
+  ],
+  ES: [
+    ['VID', 'VID.MC', 'Vidrala S.A.', 'Rohstoffe', 98.40, 0.42, 3.3, 12.6, 2.45, 1.5],
+    ['CIE', 'CIE.MC', 'CIE Automotive S.A.', 'Industrie', 25.60, 0.38, 3.1, 9.2, 2.15, 3.6],
+    ['CAF', 'CAF.MC', 'Construcciones y Auxiliar', 'Industrie', 36.20, 0.65, 1.2, 11.4, 1.48, 3.1],
+    ['VIS', 'VIS.MC', 'Viscofan S.A.', 'Konsum', 61.80, 0.24, 2.9, 18.2, 2.95, 4.8],
+    ['EBRO', 'EBRO.MC', 'Ebro Foods S.A.', 'Konsum', 16.40, 0.18, 2.5, 12.4, 1.12, 4.0],
+    ['MEL', 'MEL.MC', 'Meliá Hotels International', 'Konsum', 7.25, 0.56, 1.6, 12.1, 2.60, 1.3],
+    ['ALM', 'ALM.MC', 'Almirall S.A.', 'Gesundheit', 9.15, 0.34, 1.9, 28.4, 1.32, 2.1],
+    ['FAE', 'FAE.MC', 'Faes Farma S.A.', 'Gesundheit', 3.62, 0.28, 1.1, 11.6, 1.65, 4.3]
+  ],
+  SE: [
+    ['LUND-B', 'LUND-B.ST', 'L E Lundbergföretagen', 'Finanzen', 518.00, 0.38, 11.4, 14.2, 1.12, 0.9],
+    ['HOLM-B', 'HOLM-B.ST', 'Holmen AB', 'Rohstoffe', 416.00, 0.42, 5.9, 17.8, 1.18, 2.1],
+    ['CAST', 'CAST.ST', 'Castellum AB', 'Immobilien', 124.50, 0.64, 5.4, 15.2, 0.78, 2.0],
+    ['AAK', 'AAK.ST', 'AAK AB', 'Konsum', 312.00, 0.48, 7.2, 22.4, 4.25, 1.2],
+    ['TREL-B', 'TREL-B.ST', 'Trelleborg AB', 'Industrie', 388.00, 0.56, 8.2, 19.6, 2.35, 1.8],
+    ['SWEC-B', 'SWEC-B.ST', 'Sweco AB', 'Industrie', 168.00, 0.62, 5.4, 26.8, 5.10, 1.9],
+    ['SSAB-B', 'SSAB-B.ST', 'SSAB AB', 'Rohstoffe', 52.40, 0.84, 4.7, 7.8, 0.72, 6.2],
+    ['SECT-B', 'SECT-B.ST', 'Sectra AB', 'Gesundheit', 278.00, 0.95, 4.8, 68.0, 24.50, 0.4]
+  ],
+  DK: [
+    ['ALK-B', 'ALK-B.CO', 'ALK-Abelló A/S', 'Gesundheit', 164.00, 0.72, 4.9, 36.2, 7.40, 0.0],
+    ['CHEMM', 'CHEMM.CO', 'ChemoMetec A/S', 'Gesundheit', 442.00, 0.85, 1.0, 42.5, 15.20, 1.6],
+    ['NETC', 'NETC.CO', 'Netcompany Group A/S', 'Technologie', 328.00, 0.64, 2.2, 24.8, 4.10, 0.0],
+    ['DFDS', 'DFDS.CO', 'DFDS A/S', 'Industrie', 142.00, 0.42, 1.1, 8.4, 0.62, 2.1],
+    ['SCHO', 'SCHO.CO', 'Schouw & Co. A/S', 'Industrie', 562.00, 0.36, 1.9, 13.8, 1.18, 2.8],
+    ['SYDB', 'SYDB.CO', 'Sydbank A/S', 'Finanzen', 376.00, 0.54, 2.7, 7.6, 1.32, 6.4]
+  ],
+  PL: [
+    ['XTB', 'XTB.WA', 'XTB S.A.', 'Finanzen', 72.40, 1.35, 1.9, 8.8, 4.40, 7.1],
+    ['ING', 'ING.WA', 'ING Bank Śląski S.A.', 'Finanzen', 284.00, 0.62, 8.3, 8.6, 2.10, 8.2],
+    ['MIL', 'MIL.WA', 'Bank Millennium S.A.', 'Finanzen', 9.45, 0.85, 2.6, 11.4, 1.48, 0.0],
+    ['ENA', 'ENA.WA', 'ENEA S.A.', 'Versorger', 12.80, 0.78, 1.5, 5.2, 0.44, 0.0],
+    ['TPE', 'TPE.WA', 'TAURON Polska Energia', 'Versorger', 4.12, 0.96, 1.6, 4.9, 0.41, 0.0],
+    ['ASB', 'ASB.WA', 'ASBISc Enterprises Plc', 'Technologie', 21.80, 0.54, 0.27, 5.8, 1.15, 8.8],
+    ['GPW', 'GPW.WA', 'Warsaw Stock Exchange', 'Finanzen', 44.60, 0.34, 0.42, 11.8, 1.75, 6.7],
+    ['DOM', 'DOM.WA', 'Dom Development S.A.', 'Immobilien', 198.00, 0.68, 1.1, 9.4, 3.25, 6.3]
+  ],
+  BE: [
+    ['BEKB', 'BEKB.BR', 'NV Bekaert SA', 'Rohstoffe', 36.80, 0.48, 2.0, 8.4, 0.88, 4.9],
+    ['BAR', 'BAR.BR', 'Barco NV', 'Technologie', 11.40, 0.62, 1.0, 14.8, 1.32, 4.2],
+    ['COLR', 'COLR.BR', 'Colruyt Group NV', 'Konsum', 40.60, 0.24, 5.2, 12.2, 1.68, 3.4],
+    ['FAGR', 'FAGR.BR', 'Fagron NV', 'Gesundheit', 18.90, 0.53, 1.4, 16.5, 2.95, 1.6]
+  ],
+  FI: [
+    ['FSKRS', 'FSKRS.HE', 'Fiskars Oyj Abp', 'Konsum', 15.20, 0.32, 1.2, 18.4, 1.52, 5.4],
+    ['HARVIA', 'HARVIA.HE', 'Harvia Oyj', 'Konsum', 42.60, 0.78, 0.80, 26.4, 6.80, 1.6],
+    ['KOJAMO', 'KOJAMO.HE', 'Kojamo Oyj', 'Immobilien', 9.65, 0.45, 2.4, 16.2, 0.64, 0.0],
+    ['PIHLIS', 'PIHLIS.HE', 'Pihlajalinna Oyj', 'Gesundheit', 10.40, 0.38, 0.24, 14.6, 1.72, 2.8]
+  ],
+  IE: [
+    ['UNVR', 'UPR.IR', 'Uniphar plc', 'Gesundheit', 2.45, 0.41, 0.67, 13.8, 1.85, 0.8],
+    ['CAKE', 'YZA.IR', 'Cairn Homes plc', 'Immobilien', 2.08, 0.58, 1.3, 11.4, 1.62, 3.8],
+    ['GW3', 'GVR.IR', 'Glenveagh Properties', 'Immobilien', 1.64, 0.49, 0.94, 10.8, 1.28, 0.0]
+  ],
+  GR: [
+    ['KRI', 'KRI.AT', 'Kri-Kri Milk Industry', 'Konsum', 14.80, 0.68, 0.49, 13.6, 4.10, 2.4],
+    ['EXAE', 'EXAE.AT', 'Hellenic Exchanges', 'Finanzen', 4.82, 0.42, 0.29, 14.8, 2.35, 5.0],
+    ['QUEST', 'QUEST.AT', 'Quest Holdings S.A.', 'Technologie', 5.95, 0.51, 0.64, 13.2, 2.20, 3.7]
+  ],
+  PT: [
+    ['SNC', 'SNC.LS', 'Sonaecom SGPS S.A.', 'Telekom', 2.38, 0.25, 0.74, 11.2, 0.62, 2.4],
+    ['IBS2', 'IBS.LS', 'Ibersol SGPS S.A.', 'Konsum', 7.45, 0.34, 0.32, 12.8, 0.88, 6.7]
+  ],
+  HU: [
+    ['AKKO', 'AKKO.BD', 'AKKO Invest Nyrt.', 'Immobilien', 248.00, 0.41, 0.022, 10.4, 0.92, 0.0],
+    ['CIGP', 'CIGPANNONIA.BD', 'CIG Pannónia Biztosító', 'Finanzen', 376.00, 0.53, 0.096, 11.2, 1.65, 8.8]
+  ],
+  RO: [
+    ['BNET', 'BNET.RO', 'Bittnet Systems S.A.', 'Technologie', 0.245, 0.82, 0.031, 14.8, 1.35, 0.0],
+    ['AROBS', 'AROBS.RO', 'AROBS Transilvania Soft.', 'Technologie', 0.82, 0.61, 0.16, 18.4, 2.65, 0.0]
+  ]
+};
+
+for (const m of RAW_MARKETS) {
+  const extras = EXTRA_EU_MIDCAPS[m.code];
+  if (!extras || !extras.length) continue;
+  const existingTickers = new Set(m.stocks.map(s => s.t.toUpperCase()));
+  const existingY = new Set(m.stocks.map(s => (s.y || '').toUpperCase()).filter(Boolean));
+  const fresh = expandStocks(extras).filter(st => {
+    const tKey = st.t.toUpperCase();
+    const yKey = (st.y || '').toUpperCase();
+    if (existingTickers.has(tKey) || (yKey && existingY.has(yKey))) return false;
+    existingTickers.add(tKey);
+    if (yKey) existingY.add(yKey);
+    return true;
+  });
+  m.stocks.push(...fresh);
+}
+
 function seededRand(seed) {
   let s = seed % 2147483647;
   if (s <= 0) s += 2147483646;

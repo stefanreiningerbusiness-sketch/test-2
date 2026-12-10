@@ -1,6 +1,7 @@
 package eu.euroboerse27.app
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -8,6 +9,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import java.io.ByteArrayInputStream
@@ -28,6 +31,7 @@ class MainActivity : AppCompatActivity() {
             .build()
 
         webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#151922"))
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -37,6 +41,7 @@ class MainActivity : AppCompatActivity() {
                 loadWithOverviewMode = true
                 builtInZoomControls = false
                 displayZoomControls = false
+                textZoom = 100
             }
             clearCache(true)
 
@@ -93,6 +98,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContentView(webView)
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {

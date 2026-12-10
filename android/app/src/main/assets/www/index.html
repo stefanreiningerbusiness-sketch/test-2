@@ -2,10 +2,10 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
   <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
-  <link rel="stylesheet" href="./styles.css?v=2.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.2.0" />
 </head>
 <body>
   <div class="container">
@@ -13,12 +13,12 @@
       <div class="header-top">
         <div class="brand">
           <div class="brand-mark">EU27</div>
-          <div>
+          <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
-              <span class="tag" style="color:var(--primary);font-weight:600;">v2.0</span>
+              <span class="tag" style="color:var(--primary);font-weight:600;">v2.2</span>
             </div>
-            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · Heikin-Ashi, RSI-Subchart, Peers, DRIP-Sparplan &amp; Radar</p>
+            <p id="appSubtitle">27 EU-Börsen · 660+ Aktien (laufend wachsend) · Optimiert für Android &amp; Galaxy S23</p>
           </div>
         </div>
 
@@ -226,10 +226,13 @@
         <div id="screenerIndexChips" class="tf-strip" style="gap:5px;padding-bottom:2px;"></div>
 
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span id="screenerCount" class="muted">-- Aktien</span>
             <span id="screenerLiveBadge" class="tag tabular">Live: --</span>
             <button id="btnScreenerLoadAllLive" type="button" class="btn" style="padding:3px 8px;font-size:11.5px;">⚡ Alle Live laden</button>
+            <button id="btnDiscoverMoreStocks" type="button" class="btn" style="padding:3px 8px;font-size:11.5px;" title="Weitere EU-Aktien live finden und dauerhaft hinzufügen">➕ Mehr EU-Aktien</button>
+            <button id="btnAutoDiscoverToggle" type="button" class="pill active" style="padding:3px 8px;font-size:11px;" title="Fügt im Hintergrund laufend neue live EU-Aktien hinzu">🔄 Auto-Zuwachs: AN</button>
+            <button id="btnToggleScatter" type="button" class="btn" style="padding:3px 8px;font-size:11.5px;" title="Value-vs-Quality Scatter-Plot anzeigen">📊 Value-Matrix</button>
             <button id="btnScreenerCsv" type="button" class="btn" style="padding:3px 8px;font-size:11.5px;" title="Aktuelle Screener-Treffer als CSV exportieren">⬇ CSV</button>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
@@ -257,6 +260,27 @@
         </div>
       </div>
 
+      <div id="screenerScatterCard" class="card hidden" style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <strong style="font-size:13.5px;">📊 EU Value-vs-Quality Matrix</strong>
+            <span class="muted" style="font-size:11.5px;margin-left:6px;">Klick auf Punkt öffnet Aktie</span>
+          </div>
+          <div class="segmented">
+            <button type="button" data-scmode="graham" class="sc-mode-btn active">KGV × KBV (Graham)</button>
+            <button type="button" data-scmode="quality" class="sc-mode-btn">EU-Score × Div. %</button>
+          </div>
+        </div>
+        <div class="chart-box" style="height:225px;">
+          <canvas id="screenerScatterCanvas"></canvas>
+          <div id="screenerScatterTooltip" class="chart-tooltip hidden tabular"></div>
+        </div>
+        <div id="screenerScatterLegend" class="muted tabular" style="font-size:11px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;">
+          <span><span style="color:var(--success);">●</span> EU-Score ≥ 75 · <span style="color:var(--primary);">●</span> Score 50–74 · <span style="color:var(--error);">●</span> Score &lt; 50</span>
+          <span id="screenerScatterHint">Gestrichelte Kurve: Graham-Limit (KGV × KBV = 22,5)</span>
+        </div>
+      </div>
+
       <div id="screenerRemoteBox" class="card hidden" style="display:flex;flex-direction:column;gap:8px;border-color:var(--primary);">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;">
           <strong id="screenerRemoteTitle">Weitere Live-Treffer an EU-Börsen</strong>
@@ -269,15 +293,16 @@
         <table>
           <thead>
             <tr>
-              <th>Aktie</th>
+              <th><button type="button" class="th-sort-btn" data-ssort="score">Aktie / EU-Score <span class="sort-ind"></span></button></th>
               <th>Land / Börse</th>
               <th>Sektor</th>
+              <th>1M Trend</th>
               <th class="num">Kurs</th>
-              <th class="num">Tag %</th>
-              <th class="num">KGV</th>
-              <th class="num">KBV</th>
-              <th class="num">Div. %</th>
-              <th class="num">Marktkap.</th>
+              <th class="num"><button type="button" class="th-sort-btn" data-ssort="chg">Tag % <span class="sort-ind"></span></button></th>
+              <th class="num"><button type="button" class="th-sort-btn" data-ssort="pe">KGV <span class="sort-ind"></span></button></th>
+              <th class="num"><button type="button" class="th-sort-btn" data-ssort="pb">KBV <span class="sort-ind"></span></button></th>
+              <th class="num"><button type="button" class="th-sort-btn" data-ssort="div">Div. % <span class="sort-ind"></span></button></th>
+              <th class="num"><button type="button" class="th-sort-btn" data-ssort="mcap">Marktkap. <span class="sort-ind"></span></button></th>
               <th class="num">Aktion</th>
             </tr>
           </thead>
@@ -292,9 +317,11 @@
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div>
             <h2 style="margin:0;font-size:15px;">EU-Vergleichschart (Normiert auf 100 · stock3-Style)</h2>
-            <p class="muted" style="margin:2px 0 0;font-size:12px;">Vergleiche bis zu 6 EU-Leitindizes oder 6 Einzelaktien inkl. Outperformance-Spread &amp; Korrelation</p>
+            <p class="muted" style="margin:2px 0 0;font-size:12px;">Vergleiche bis zu 6 EU-Leitindizes oder 6 Einzelaktien inkl. N×N Korrelationsmatrix &amp; Risiko-Statistik</p>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <button id="btnExportComparePng" type="button" class="btn" style="padding:4px 8px;font-size:11.5px;" title="Vergleichschart als PNG speichern">📷 PNG</button>
+            <button id="btnExportCompareCsv" type="button" class="btn" style="padding:4px 8px;font-size:11.5px;" title="Normierte Reihen & Korrelationsmatrix als CSV">⬇ CSV</button>
             <div class="segmented">
               <button type="button" data-cmpmode="indices" class="cmp-mode-btn active">Indizes (27)</button>
               <button type="button" data-cmpmode="stocks" class="cmp-mode-btn">Einzelaktien</button>
@@ -319,6 +346,9 @@
         </div>
 
         <div id="compareStatsBar" class="risk-strip tabular"></div>
+
+        <div id="compareRiskTableWrap" class="table-wrap"></div>
+        <div id="compareCorrMatrixWrap" style="display:flex;flex-direction:column;gap:6px;"></div>
 
         <div id="compareIndexPresets" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);">
           <span class="muted" style="font-size:12px;">Index-Presets:</span>
@@ -372,13 +402,43 @@
               <div id="portPnlEur" class="tabular" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
             </div>
             <div class="metric-box">
-              <div class="kpi-label">Jahres-Dividende (Est.)</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
+                <div class="kpi-label">Dividende (Est.)</div>
+                <div class="segmented" style="padding:1px;">
+                  <button type="button" data-divtax="gross" class="divtax-btn active" style="padding:1px 5px;font-size:10px;">Brutto</button>
+                  <button type="button" data-divtax="net" class="divtax-btn" style="padding:1px 5px;font-size:10px;" title="Abzüglich EU-Quellensteuer je Land">Netto</button>
+                </div>
+              </div>
               <div id="portDivEur" class="tabular pos" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
             </div>
             <div class="metric-box">
               <div class="kpi-label">EU-Länder</div>
               <div id="portCountryCount" class="tabular" style="font-size:16px;font-weight:650;margin-top:2px;">--</div>
             </div>
+          </div>
+
+          <div class="metric-box" style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+              <strong>📈 Depot-Wertentwicklung (Backtest vs. Benchmark)</strong>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                <select id="portBenchSelect" class="select" style="padding:2px 6px;font-size:11px;">
+                  <option value="DE">vs. DAX 40</option>
+                  <option value="EU27">vs. EU-27 Ø</option>
+                  <option value="HU">vs. BUX (HU)</option>
+                  <option value="NONE">Ohne Benchmark</option>
+                </select>
+                <div class="segmented">
+                  <button type="button" data-ptf="1M" class="ptf-btn active" style="padding:2px 6px;font-size:11px;">1M</button>
+                  <button type="button" data-ptf="3M" class="ptf-btn" style="padding:2px 6px;font-size:11px;">3M</button>
+                  <button type="button" data-ptf="1Y" class="ptf-btn" style="padding:2px 6px;font-size:11px;">1J</button>
+                </div>
+              </div>
+            </div>
+            <div class="chart-box" style="height:150px;">
+              <canvas id="portEquityCanvas"></canvas>
+              <div id="portEquityTooltip" class="chart-tooltip hidden tabular"></div>
+            </div>
+            <div id="portEquitySummary" class="risk-strip tabular" style="font-size:11.5px;"></div>
           </div>
 
           <div id="portfolioRiskBox" class="metric-box tabular" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;"></div>
@@ -409,16 +469,19 @@
 
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
-              <span>EU-Dividenden-Quartalskalender (Est. HV-Saison)</span>
+              <span id="portDivCalTitle">EU-Dividenden-Quartalskalender (Est. HV-Saison)</span>
               <span>Q1–Q4 Cashflow (EUR)</span>
             </div>
             <div id="portDivCalendar" class="div-cal-grid tabular"></div>
           </div>
 
           <div>
-            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
-              <span>Länder- &amp; Währungsallokation (EUR-Basis)</span>
-              <span>FX live umgerechnet</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:5px;gap:8px;flex-wrap:wrap;" class="muted">
+              <span id="portAllocTitle">Länder- &amp; Währungsallokation (EUR-Basis)</span>
+              <div class="segmented" style="padding:1px;">
+                <button type="button" data-allocmode="country" class="alloc-mode-btn active" style="padding:2px 6px;font-size:10.5px;">Länder &amp; FX</button>
+                <button type="button" data-allocmode="sector" class="alloc-mode-btn" style="padding:2px 6px;font-size:10.5px;">Sektoren</button>
+              </div>
             </div>
             <div id="portAllocBar" class="alloc-bar"></div>
             <div id="portAllocLegend" class="alloc-legend"></div>
@@ -433,7 +496,7 @@
                   <th class="num">Kurs</th>
                   <th class="num">Wert (EUR)</th>
                   <th class="num">G/V</th>
-                  <th></th>
+                  <th class="num">Aktion</th>
                 </tr>
               </thead>
               <tbody id="portfolioBody"></tbody>
@@ -514,12 +577,19 @@
             <div id="alertsListContainer" style="display:flex;flex-direction:column;gap:6px;"></div>
           </div>
 
-          <!-- Watchlist -->
+          <!-- Watchlist Pro -->
           <div class="card" style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
               <h2 style="margin:0;font-size:15px;">Meine Watchlist</h2>
-              <div style="display:flex;align-items:center;gap:6px;">
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                 <span id="watchlistSubCount" class="muted" style="font-size:12px;">0 Einträge</span>
+                <select id="watchlistSort" class="select" style="padding:2px 6px;font-size:11px;">
+                  <option value="default">Sort: Reihenfolge</option>
+                  <option value="chg_desc">Tag % ↓</option>
+                  <option value="score_desc">EU-Score ↓</option>
+                  <option value="div_desc">Dividende ↓</option>
+                  <option value="pb_asc">KBV ↑</option>
+                </select>
                 <button id="btnCompareWatchlist" type="button" class="btn" style="padding:3px 7px;font-size:11px;" title="Top-6 Watchlist-Aktien im Vergleichschart öffnen">⇄ Vergleichen</button>
               </div>
             </div>
@@ -531,8 +601,8 @@
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 v2.0 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
-      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Heikin-Ashi, RSI-Subchart, VWAP, Fibonacci, Pivots, MACD &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
+      <span>EuroBörse 27 v2.2 · Galaxy S23 &amp; Android Ready · Alle 27 EU-Börsen &amp; 660+ Aktien (laufend wachsend)</span>
+      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Auto-Zuwachs, Heikin-Ashi, RSI, VWAP, Fibonacci, Pivots, MACD &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
     </footer>
   </div>
 
@@ -553,7 +623,7 @@
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:12px;">
         <div class="metric-box"><div class="muted">Kurs</div><div id="modalPrice" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
         <div class="metric-box"><div class="muted">KGV / KBV</div><div id="modalMetrics" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
-        <div class="metric-box"><div class="muted">Div. / Marktkap.</div><div id="modalMcap" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
+        <div class="metric-box"><div class="muted">Div. (Brutto/Netto) / MCap</div><div id="modalMcap" class="tabular" style="font-weight:600;margin-top:2px;"></div></div>
       </div>
 
       <div id="modalTechGauge" class="metric-box" style="padding:8px 10px;"></div>
@@ -629,6 +699,7 @@
           <span class="muted">Orderwert (EUR):</span>
           <strong id="modalOrderEur" class="tabular"></strong>
         </div>
+        <div id="modalHoldingBox" class="risk-strip tabular hidden" style="font-size:11.5px;"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button id="btnModalBuy" type="button" class="btn btn-primary" style="flex:1;padding:9px 12px;">Ins Demodepot kaufen</button>
           <button id="btnModalWatch" type="button" class="btn" style="padding:9px 10px;">★ Watchlist</button>
@@ -668,12 +739,12 @@
       <!-- Price Alert Creator -->
       <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--border-subtle);">
         <div class="muted" style="font-size:12px;font-weight:500;">Kursalarm setzen (Lokalwährung):</div>
-        <div style="display:flex;gap:6px;align-items:center;">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <select id="modalAlertDir" class="select" style="font-size:12px;">
             <option value="above">Über ≥</option>
             <option value="below">Unter ≤</option>
           </select>
-          <input id="modalAlertTarget" type="number" step="0.01" class="input tabular" style="flex:1;font-size:12px;" placeholder="Zielkurs" />
+          <input id="modalAlertTarget" type="number" step="0.01" class="input tabular" style="flex:1 1 100px;min-width:0;font-size:12px;" placeholder="Zielkurs" />
           <button id="btnAddAlert" type="button" class="btn">🔔 Alarm</button>
         </div>
       </div>
@@ -684,7 +755,7 @@
   <div id="quickSearchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card" style="max-width:520px;gap:10px;">
       <div style="display:flex;align-items:center;gap:8px;">
-        <input id="quickSearchInput" type="search" class="input" style="flex:1;font-size:14px;" placeholder="Symbol, Aktie oder EU-Index springen (z. B. ATX, OTP, SAP, Flughafen Wien)..." />
+        <input id="quickSearchInput" type="search" class="input" style="flex:1;min-width:0;font-size:14px;" placeholder="Symbol, Aktie oder EU-Index springen (↑↓ Enter · z. B. ATX, OTP, SAP)..." />
         <button id="btnCloseQuickSearch" type="button" class="btn">Esc</button>
       </div>
       <div id="quickSearchResults" class="stock-list" style="max-height:360px;"></div>
@@ -693,6 +764,6 @@
 
   <div id="swipeToast" class="swipe-toast" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=2.0.0"></script>
+  <script type="module" src="./app.js?v=2.2.0"></script>
 </body>
 </html>
