@@ -1060,11 +1060,142 @@ tbody tr:hover { background: var(--surface-subtle); }
   display: block;
 }
 
+/* v2.3 Signal Radar Pills */
+.sig-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  white-space: nowrap;
+}
+.sig-pill.sig-bull {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 13%, var(--surface));
+  color: var(--success);
+}
+.sig-pill.sig-rebound {
+  border-color: color-mix(in srgb, #0284c7 45%, var(--border));
+  background: color-mix(in srgb, #0284c7 13%, var(--surface));
+  color: #0284c7;
+}
+[data-theme="dark"] .sig-pill.sig-rebound { color: #38bdf8; }
+.sig-pill.sig-hot {
+  border-color: color-mix(in srgb, var(--warning) 50%, var(--border));
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+  color: var(--warning);
+}
+.sig-pill.sig-value {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  background: color-mix(in srgb, var(--primary) 13%, var(--surface));
+  color: var(--primary);
+}
+.sig-pill.sig-warn {
+  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+  background: color-mix(in srgb, var(--error) 12%, var(--surface));
+  color: var(--error);
+}
+
+/* v2.3 Interactive Chart Zoom & Panning Bar */
+.chart-zoom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+}
+.zoom-pan-slider {
+  flex: 1 1 110px;
+  min-width: 80px;
+  accent-color: var(--primary);
+  height: 4px;
+  cursor: pointer;
+}
+.zoom-pan-slider:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* v2.3 12-Month Dividend Planner Grid */
+.div-cal-12-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 5px;
+}
+.div-cal-month {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 10.5px;
+  min-width: 0;
+}
+.div-cal-month.goal-met {
+  border-color: color-mix(in srgb, var(--success) 50%, var(--border-subtle));
+}
+.div-cal-month.weakest {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border-subtle));
+}
+.div-cal-vbar-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 24px;
+  height: 46px;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.div-cal-vbar {
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--primary);
+  transition: height 0.25s ease;
+}
+.div-cal-month.goal-met .div-cal-vbar {
+  background: var(--success);
+}
+.div-cal-goal-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1.5px dashed var(--warning);
+  pointer-events: none;
+}
+
+/* v2.3 Diversification Score Track */
+.div-score-track {
+  height: 7px;
+  border-radius: 99px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+.div-score-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.25s ease;
+}
+
 /* Final mobile & Samsung Galaxy S23 cascade overrides */
 @media (max-width: 640px) {
   .drip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .peer-grid { grid-template-columns: minmax(0, 1fr); }
   .div-cal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .div-cal-12-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
   .modal-card, .modal-card-pro {
     max-width: calc(100vw - 16px);
     max-height: 92dvh;
@@ -1077,6 +1208,6 @@ tbody tr:hover { background: var(--surface-subtle); }
   .rebal-row { flex-wrap: wrap; gap: 4px; }
 }
 
-
-
-
+@media (max-width: 420px) {
+  .div-cal-12-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

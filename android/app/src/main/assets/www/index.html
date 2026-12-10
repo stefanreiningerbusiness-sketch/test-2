@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
   <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
-  <link rel="stylesheet" href="./styles.css?v=2.2.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.3.0" />
 </head>
 <body>
   <div class="container">
@@ -16,7 +16,7 @@
           <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
-              <span class="tag" style="color:var(--primary);font-weight:600;">v2.2</span>
+              <span class="tag" style="color:var(--primary);font-weight:600;">v2.3</span>
             </div>
             <p id="appSubtitle">27 EU-Börsen · 660+ Aktien (laufend wachsend) · Optimiert für Android &amp; Galaxy S23</p>
           </div>
@@ -258,6 +258,19 @@
           </div>
           <span id="screenerMedianStats" class="muted tabular" style="font-size:11px;"></span>
         </div>
+
+        <div id="screenerSignalBar" class="risk-strip" style="gap:6px;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;">
+            <span class="muted" style="font-weight:600;">⚡ Live-Signal-Radar:</span>
+            <button type="button" data-signal="all" class="pill sig-filter-btn active" style="padding:2px 7px;font-size:11px;">Alle</button>
+            <button type="button" data-signal="golden_cross" class="pill sig-filter-btn" style="padding:2px 7px;font-size:11px;">📈 Golden Cross</button>
+            <button type="button" data-signal="sma180_break" class="pill sig-filter-btn" style="padding:2px 7px;font-size:11px;">🚀 SMA-180 Breakout</button>
+            <button type="button" data-signal="rsi_oversold" class="pill sig-filter-btn" style="padding:2px 7px;font-size:11px;">🟢 RSI ≤ 32</button>
+            <button type="button" data-signal="breakout_52w" class="pill sig-filter-btn" style="padding:2px 7px;font-size:11px;">🔥 52W-Hoch</button>
+            <button type="button" data-signal="deep_value_div" class="pill sig-filter-btn" style="padding:2px 7px;font-size:11px;">💎 Value+Div</button>
+          </div>
+          <span id="screenerSignalSummary" class="muted tabular" style="font-size:11px;"></span>
+        </div>
       </div>
 
       <div id="screenerScatterCard" class="card hidden" style="display:flex;flex-direction:column;gap:8px;">
@@ -443,6 +456,8 @@
 
           <div id="portfolioRiskBox" class="metric-box tabular" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;"></div>
 
+          <div id="portfolioDiversificationBox" class="metric-box" style="display:flex;flex-direction:column;gap:8px;font-size:12px;"></div>
+
           <div class="metric-box" style="display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
               <strong>🧪 Depot-Stresstest (Was-wäre-wenn)</strong>
@@ -467,12 +482,17 @@
             <div id="portfolioRebalanceBox" class="tabular"></div>
           </div>
 
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;" class="muted">
-              <span id="portDivCalTitle">EU-Dividenden-Quartalskalender (Est. HV-Saison)</span>
-              <span>Q1–Q4 Cashflow (EUR)</span>
+          <div class="metric-box" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+              <strong id="portDivCalTitle">📅 12-Monats-Dividenden-Planer (Jan–Dez)</strong>
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;" class="muted">
+                Monatsziel (€):
+                <input id="portDivGoalInput" type="number" min="5" step="10" value="100" class="input tabular" style="width:72px;padding:2px 6px;font-size:11.5px;text-align:right;" />
+              </label>
             </div>
-            <div id="portDivCalendar" class="div-cal-grid tabular"></div>
+            <div id="portDivGoalStatus" class="risk-strip tabular" style="font-size:11.5px;"></div>
+            <div id="portDivCalendar" class="div-cal-12-grid tabular"></div>
+            <div id="portDivGapSuggestions" style="display:flex;flex-direction:column;gap:5px;"></div>
           </div>
 
           <div>
@@ -501,6 +521,14 @@
               </thead>
               <tbody id="portfolioBody"></tbody>
             </table>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
+              <strong>⏳ Offene Limit / SL / TP Orders (<span id="pendingOrderCount">0</span>)</strong>
+              <button id="btnCheckOrdersNow" type="button" class="btn" style="padding:2px 7px;font-size:11px;">⚡ Trigger prüfen</button>
+            </div>
+            <div id="pendingOrdersContainer" style="display:flex;flex-direction:column;gap:5px;"></div>
           </div>
 
           <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);">
@@ -601,8 +629,8 @@
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 v2.2 · Galaxy S23 &amp; Android Ready · Alle 27 EU-Börsen &amp; 660+ Aktien (laufend wachsend)</span>
-      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Auto-Zuwachs, Heikin-Ashi, RSI, VWAP, Fibonacci, Pivots, MACD &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
+      <span>EuroBörse 27 v2.3 · Galaxy S23 &amp; Android Ready · Alle 27 EU-Börsen &amp; 660+ Aktien (laufend wachsend)</span>
+      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Signal-Radar, Chart-Zoom, Heikin-Ashi, RSI, VWAP, Fibonacci, Pivots, MACD &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
     </footer>
   </div>
 
@@ -616,6 +644,7 @@
             <h3 id="modalStockTitle" style="margin:0;font-size:17px;"></h3>
             <span id="modalScoreBadge" class="score-badge tabular"></span>
           </div>
+          <div id="modalSignalTags" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;"></div>
         </div>
         <button id="btnCloseModal" type="button" class="btn">✕</button>
       </div>
@@ -669,6 +698,16 @@
         <div id="modalChartTooltip" class="chart-tooltip hidden tabular"></div>
       </div>
 
+      <div id="modalZoomBar" class="chart-zoom-bar">
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button id="btnModalZoomIn" type="button" class="btn btn-xs" title="Chart hineinzoomen">🔍+</button>
+          <button id="btnModalZoomOut" type="button" class="btn btn-xs" title="Chart herauszoomen">🔍−</button>
+          <button id="btnModalZoomReset" type="button" class="btn btn-xs" title="Vollansicht zurücksetzen">100%</button>
+        </div>
+        <input id="modalPanSlider" type="range" min="0" max="0" value="0" class="zoom-pan-slider" aria-label="Chart-Zeitfenster verschieben" />
+        <span id="modalZoomInfo" class="muted tabular" style="font-size:10.5px;"></span>
+      </div>
+
       <div id="modalMacdWrap" class="macd-box">
         <div id="modalMacdLabel" class="muted tabular" style="font-size:10.5px;padding:2px 6px;">MACD (12, 26, 9)</div>
         <canvas id="modalMacdCanvas"></canvas>
@@ -704,6 +743,23 @@
           <button id="btnModalBuy" type="button" class="btn btn-primary" style="flex:1;padding:9px 12px;">Ins Demodepot kaufen</button>
           <button id="btnModalWatch" type="button" class="btn" style="padding:9px 10px;">★ Watchlist</button>
           <button id="btnModalCompare" type="button" class="btn" style="padding:9px 10px;" title="In stock3-Vergleichschart legen">⇄ Vergl.</button>
+        </div>
+      </div>
+
+      <!-- Conditional Limit / Stop-Loss / Take-Profit Paper Order -->
+      <div style="display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+          <span class="muted" style="font-weight:500;">⏳ Limit-, Stop-Loss- &amp; Take-Profit-Order:</span>
+          <button id="btnFillOrderFromCrv" type="button" class="btn" style="padding:2px 7px;font-size:11px;" title="Stop-Loss & Stückzahl aus CRV-Rechner übernehmen">📋 Aus CRV</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <select id="modalOrderType" class="select" style="font-size:12px;flex:1 1 130px;">
+            <option value="LIMIT_BUY">Limit-Kauf (≤)</option>
+            <option value="TAKE_PROFIT">Take-Profit (≥)</option>
+            <option value="STOP_LOSS">Stop-Loss (≤)</option>
+          </select>
+          <input id="modalOrderLimitPrice" type="number" step="0.01" class="input tabular" style="flex:1 1 95px;min-width:0;font-size:12px;" placeholder="Limitkurs" />
+          <button id="btnPlacePaperOrder" type="button" class="btn" style="font-size:12px;">⏳ Order anlegen</button>
         </div>
       </div>
 
@@ -764,6 +820,6 @@
 
   <div id="swipeToast" class="swipe-toast" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=2.2.0"></script>
+  <script type="module" src="./app.js?v=2.3.0"></script>
 </body>
 </html>
