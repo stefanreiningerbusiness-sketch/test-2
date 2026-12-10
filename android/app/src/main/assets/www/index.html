@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EuroBörse 27 — Alle 27 EU-Aktienmärkte inkl. Ungarn, Rumänien, CEE &amp; Baltikum</title>
   <meta name="description" content="Interaktive Börsen-App für alle 27 Aktienmärkte der Europäischen Union — von DAX und CAC 40 bis BUX (Ungarn), BET (Rumänien), CROBEX, SBITOP, SOFIX, SAX und Nasdaq Baltic." />
-  <link rel="stylesheet" href="./styles.css?v=1.9.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.0.0" />
 </head>
 <body>
   <div class="container">
@@ -16,9 +16,9 @@
           <div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <h1 id="appTitle">EuroBörse 27 — Alle EU-Aktienmärkte</h1>
-              <span class="tag" style="color:var(--primary);font-weight:600;">v1.9</span>
+              <span class="tag" style="color:var(--primary);font-weight:600;">v2.0</span>
             </div>
-            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · VWAP, Zeichen-Linien, EU-Score, Rebalancing &amp; Journal</p>
+            <p id="appSubtitle">TradingView &amp; stock3 Pro-Analyse · 27 EU-Börsen · 554+ Aktien · Heikin-Ashi, RSI-Subchart, Peers, DRIP-Sparplan &amp; Radar</p>
           </div>
         </div>
 
@@ -243,6 +243,17 @@
             <button data-stier="small" class="pill stier-btn">Kleine EU-Märkte</button>
             <button data-stier="cee_baltic" class="pill stier-btn">CEE &amp; Baltikum</button>
           </div>
+        </div>
+
+        <div id="screenerRadarBar" class="risk-strip" style="gap:6px;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;">
+            <span class="muted" style="font-weight:600;">📡 Strategie-Radar:</span>
+            <button type="button" data-radar="cee_value" class="btn radar-btn" style="padding:2px 7px;font-size:11px;">💎 Deep Value CEE</button>
+            <button type="button" data-radar="div_arist" class="btn radar-btn" style="padding:2px 7px;font-size:11px;">💰 Dividenden ≥ 5%</button>
+            <button type="button" data-radar="momentum" class="btn radar-btn" style="padding:2px 7px;font-size:11px;">🚀 Tages-Momentum</button>
+            <button type="button" data-radar="graham_top" class="btn radar-btn" style="padding:2px 7px;font-size:11px;">🛡 Graham-Festung</button>
+          </div>
+          <span id="screenerMedianStats" class="muted tabular" style="font-size:11px;"></span>
         </div>
       </div>
 
@@ -470,6 +481,30 @@
             <div id="fxResult" class="tabular" style="font-size:16px;font-weight:650;">--</div>
           </div>
 
+          <!-- Interactive EU Savings Plan & DRIP Compound Calculator -->
+          <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <h2 style="margin:0;font-size:15px;">📈 EU-Sparplan &amp; DRIP-Rechner</h2>
+              <button id="btnDripSyncDepot" type="button" class="btn" style="padding:2px 7px;font-size:11px;" title="Aktuellen Depotwert als Startkapital übernehmen">Depotwert laden</button>
+            </div>
+            <div class="drip-grid">
+              <label class="muted" style="font-size:11px;">Start (€)
+                <input id="dripStart" type="number" min="0" step="500" value="10000" class="input tabular" style="width:100%;margin-top:2px;padding:5px 7px;font-size:12px;" />
+              </label>
+              <label class="muted" style="font-size:11px;">Sparrate/M (€)
+                <input id="dripMonthly" type="number" min="0" step="50" value="300" class="input tabular" style="width:100%;margin-top:2px;padding:5px 7px;font-size:12px;" />
+              </label>
+              <label class="muted" style="font-size:11px;">Jahre
+                <input id="dripYears" type="number" min="1" max="40" step="1" value="15" class="input tabular" style="width:100%;margin-top:2px;padding:5px 7px;font-size:12px;" />
+              </label>
+              <label class="muted" style="font-size:11px;">Rendite % p.a.
+                <input id="dripRate" type="number" min="0" max="25" step="0.5" value="7.5" class="input tabular" style="width:100%;margin-top:2px;padding:5px 7px;font-size:12px;" />
+              </label>
+            </div>
+            <div class="drip-chart-box"><canvas id="dripCanvas"></canvas></div>
+            <div id="dripSummary" class="risk-strip tabular" style="font-size:11.5px;"></div>
+          </div>
+
           <!-- Active Price Alerts -->
           <div class="card" style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -496,8 +531,8 @@
     </section>
 
     <footer class="footer">
-      <span>EuroBörse 27 v1.9 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
-      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, VWAP, Zeichen-Linien, Fibonacci, Pivots, MACD &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
+      <span>EuroBörse 27 v2.0 · TradingView &amp; stock3 Pro-Analyse · Alle 27 EU-Börsen &amp; 554+ Aktien (inkl. Bulgarien EUR 2026)</span>
+      <span id="footerDataSource">Datenquellen: Yahoo Finance (Live-OHLCV, Heikin-Ashi, RSI-Subchart, VWAP, Fibonacci, Pivots, MACD &amp; SMA-180) · EZB/Frankfurter (Live-FX)</span>
     </footer>
   </div>
 
@@ -542,12 +577,14 @@
           <button id="btnModalFib" type="button" class="pill fib-pill" style="padding:3px 6px;">Fib</button>
           <button id="btnModalVwap" type="button" class="pill vwap-pill" style="padding:3px 6px;">VWAP</button>
           <button id="btnModalMacd" type="button" class="pill macd-pill active" style="padding:3px 6px;">MACD</button>
+          <button id="btnModalRsi" type="button" class="pill rsi-pill" style="padding:3px 6px;">RSI</button>
           <button id="btnModalDrawLevel" type="button" class="pill draw-pill" style="padding:3px 6px;" title="Klick in Chart setzt eigene Preislinie">✏️ Linie</button>
           <button id="btnModalClearLevels" type="button" class="btn hidden" style="padding:3px 6px;font-size:11px;" title="Eigene Linien dieses Titels löschen">🗑</button>
           <button id="btnExportModalPng" type="button" class="btn" style="padding:3px 6px;font-size:11px;" title="Chart als PNG-Bild speichern">📷</button>
           <div class="segmented">
             <button data-mtype="line" class="mtype-btn">Linie</button>
             <button data-mtype="candle" class="mtype-btn active">Kerzen</button>
+            <button data-mtype="ha" class="mtype-btn" title="Heikin-Ashi Trend-Kerzen">HA</button>
           </div>
         </div>
       </div>
@@ -567,7 +604,21 @@
         <canvas id="modalMacdCanvas"></canvas>
       </div>
 
+      <div id="modalRsiWrap" class="rsi-box hidden">
+        <div id="modalRsiLabel" class="muted tabular" style="font-size:10.5px;padding:2px 6px;">RSI (14)</div>
+        <canvas id="modalRsiCanvas"></canvas>
+      </div>
+
       <div id="modalRiskStrip" class="risk-strip tabular"></div>
+
+      <!-- EU Sektor Peer-Group Vergleich -->
+      <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;">
+          <span class="muted" style="font-weight:500;">🤝 EU-Sektor-Peers im Vergleich:</span>
+          <button id="btnComparePeers" type="button" class="btn" style="padding:2px 8px;font-size:11px;">⇄ Peers vergleichen</button>
+        </div>
+        <div id="modalPeerGroup" class="peer-grid tabular"></div>
+      </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;">
@@ -642,6 +693,6 @@
 
   <div id="swipeToast" class="swipe-toast" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=1.9.0"></script>
+  <script type="module" src="./app.js?v=2.0.0"></script>
 </body>
 </html>

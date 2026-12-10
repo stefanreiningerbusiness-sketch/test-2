@@ -49,6 +49,7 @@ const state = {
   showFib: false,
   showVwap: false,
   showMacd: true,
+  showRsi: false,
   drawMode: false,
   stressScenario: 'crash15',
   rebalanceMode: 'equal',
@@ -633,6 +634,205 @@ function logTrade(type, st, qty, priceLocal, realizedPnlEur = null) {
   });
   if (state.tradeLog.length > 40) state.tradeLog.length = 40;
   persist();
+}
+
+// Heikin-Ashi Smoothed Trend Candles
+function calcHeikinAshi(candles) {
+  if (!Array.isArray(candles) || !candles.length) return [];
+  const ha = [];
+  for (let i = 0; i < candles.length; i++) {
+    const cd = candles[i];
+    const c = (cd.o + cd.h + cd.l + cd.c) / 4;
+    const o = i === 0 ? (cd.o + cd.c) / 2 : (ha[i - 1].o + ha[i - 1].c) / 2;
+    const h = Math.max(cd.h, o, c);
+    const l = Math.min(cd.l, o, c);
+    ha.push({ t: cd.t, o, h, l, c, v: cd.v || 0 });
+  }
+  return ha;
+}
+
+// Full RSI-14 time series for TradingView-style Oscillator Sub-Pane
+function calcRsiSeries(closes, period = 14) {
+  if (!Array.isArray(closes) || closes.length < 3) return [];
+  const out = [50];
+  let avgGain = 0, avgLoss = 0;
+  for (let i = 1; i < closes.length; i++) {
+    const diff = closes[i] - closes[i - 1];
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    if (i <= period) {
+      avgGain = ((avgGain * (i - 1)) + gain) / i;
+      avgLoss = ((avgLoss * (i - 1)) + loss) / i;
+    } else {
+      avgGain = (avgGain * (period - 1) + gain) / period;
+      avgLoss = (avgLoss * (period - 1) + loss) / period;
+    }
+    const rsi = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+    out.push(Math.max(0, Math.min(100, rsi)));
+  }
+  return out;
+}
+
+function drawRsiChart(canvas, rsiSeries, labelEl = null) {
+  if (!canvas || !Array.isArray(rsiSeries) || rsiSeries.length < 2) return;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width, h = rect.height;
+  const padL = 8, padR = 58, padT = 4, padB = 4;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const yOf = (v) => padT + plotH - (v / 100) * plotH;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Shaded 70-100 Overbought & 0-30 Oversold bands
+  const y70 = yOf(70), y30 = yOf(30), y50 = yOf(50);
+  ctx.fillStyle = cssVar('--error') || '#dc2626';
+  ctx.globalAlpha = 0.08;
+  ctx.fillRect(padL, padT, plotW, y70 - padT);
+  ctx.fillStyle = cssVar('--success') || '#16a34a';
+  ctx.fillRect(padL, y30, plotW, padT + plotH - y30);
+  ctx.globalAlpha = 1;
+
+  const muted = cssVar('--muted') || '#64748b';
+  ctx.font = '9.5px sans-serif';
+  ctx.fillStyle = muted;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  [[70, y70], [50, y50], [30, y30]].forEach(([val, y]) => {
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.strokeStyle = cssVar('--border') || '#cbd5e1';
+    ctx.lineWidth = val === 50 ? 0.6 : 0.85;
+    ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillText(String(val), padL + plotW + 6, y);
+  });
+
+  const lineClr = state.theme === 'dark' ? '#a78bfa' : '#7c3aed';
+  ctx.beginPath();
+  rsiSeries.forEach((v, i) => {
+    const x = padL + (i / Math.max(1, rsiSeries.length - 1)) * plotW;
+    i === 0 ? ctx.moveTo(x, yOf(v)) : ctx.lineTo(x, yOf(v));
+  });
+  ctx.strokeStyle = lineClr;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  if (labelEl) {
+    const last = rsiSeries[rsiSeries.length - 1];
+    const zone = last >= 70 ? 'Überkauft' : last <= 30 ? 'Überverkauft' : 'Neutral';
+    const zCls = last >= 70 ? 'neg' : last <= 30 ? 'pos' : 'muted';
+    labelEl.innerHTML = `RSI (14): <strong style="color:${lineClr};">${fmtNum(last, 1)}</strong> · <strong class="${zCls}">${zone}</strong> (30 / 70 Zonen)`;
+  }
+}
+
+function calcMedian(arr) {
+  const clean = arr.filter(n => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  if (!clean.length) return 0;
+  const mid = Math.floor(clean.length / 2);
+  return clean.length % 2 ? clean[mid] : (clean[mid - 1] + clean[mid]) / 2;
+}
+
+function getStockPeers(st, limit = 4) {
+  if (!st) return [];
+  return ALL_STOCKS
+    .filter(x => x.id !== st.id && x.s === st.s)
+    .sort((a, b) => {
+      // Prefer stocks with similar scale & high EU-Score
+      const da = Math.abs(Math.log10((a.m || 1) + 0.1) - Math.log10((st.m || 1) + 0.1));
+      const db = Math.abs(Math.log10((b.m || 1) + 0.1) - Math.log10((st.m || 1) + 0.1));
+      return da - db;
+    })
+    .slice(0, limit);
+}
+
+let lastDepotTotalEur = 10000;
+let lastDepotYieldPct = 4.2;
+
+function drawDripChart(canvas, yearly) {
+  if (!canvas || !yearly.length) return;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width, h = rect.height;
+  const padL = 8, padR = 8, padT = 10, padB = 18;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const maxVal = Math.max(1, yearly[yearly.length - 1].total);
+  const step = plotW / yearly.length;
+  const barW = Math.max(3, Math.min(18, step * 0.68));
+  const invClr = state.theme === 'dark' ? '#3b82f6' : '#2563eb';
+  const gainClr = cssVar('--success') || '#16a34a';
+  const muted = cssVar('--muted') || '#64748b';
+
+  ctx.clearRect(0, 0, w, h);
+  yearly.forEach((pt, i) => {
+    const cx = padL + (i + 0.5) * step;
+    const totalH = (pt.total / maxVal) * plotH;
+    const invH = (pt.invested / maxVal) * plotH;
+    const gainH = Math.max(0, totalH - invH);
+    ctx.fillStyle = invClr;
+    ctx.globalAlpha = 0.78;
+    ctx.fillRect(cx - barW / 2, padT + plotH - invH, barW, invH);
+    ctx.fillStyle = gainClr;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(cx - barW / 2, padT + plotH - invH - gainH, barW, gainH);
+  });
+  ctx.globalAlpha = 1;
+  ctx.font = '10px sans-serif';
+  ctx.fillStyle = muted;
+  ctx.textAlign = 'left';
+  ctx.fillText('J1', padL, h - 5);
+  ctx.textAlign = 'right';
+  ctx.fillText(`J${yearly.length} (€${fmtNum(maxVal, 0)})`, w - padR, h - 5);
+}
+
+function renderDripCalculator() {
+  const startEl = document.getElementById('dripStart');
+  const monEl = document.getElementById('dripMonthly');
+  const yrsEl = document.getElementById('dripYears');
+  const rateEl = document.getElementById('dripRate');
+  const sumEl = document.getElementById('dripSummary');
+  const canvas = document.getElementById('dripCanvas');
+  if (!startEl || !monEl || !yrsEl || !rateEl || !sumEl) return;
+
+  const start = Math.max(0, Number(startEl.value) || 0);
+  const monthly = Math.max(0, Number(monEl.value) || 0);
+  const years = Math.max(1, Math.min(40, Math.round(Number(yrsEl.value) || 15)));
+  const rate = Math.max(0, Math.min(30, Number(rateEl.value) || 7.5)) / 100;
+  const mRate = rate / 12;
+
+  let bal = start;
+  let inv = start;
+  const yearly = [];
+  for (let y = 1; y <= years; y++) {
+    for (let m = 0; m < 12; m++) {
+      bal = bal * (1 + mRate) + monthly;
+      inv += monthly;
+    }
+    yearly.push({ year: y, invested: inv, total: bal });
+  }
+  const gain = Math.max(0, bal - inv);
+  const yieldPct = lastDepotYieldPct > 0.5 ? lastDepotYieldPct : 4.0;
+  const monthlyDivEnd = (bal * (yieldPct / 100)) / 12;
+
+  sumEl.innerHTML = `
+    <span>Endkapital (${years}J): <strong class="pos">€${fmtNum(bal, 0)}</strong> (Einzahlung €${fmtNum(inv, 0)})</span>
+    <span>Zinseszins: <strong class="pos">+€${fmtNum(gain, 0)}</strong> · Est. Div/M: <strong>€${fmtNum(monthlyDivEnd, 0)}</strong></span>`;
+  requestAnimationFrame(() => drawDripChart(canvas, yearly));
 }
 
 // Price Alerts Engine
@@ -1999,6 +2199,7 @@ function renderMarketDetail() {
         <div class="segmented">
           <button data-dtype="line" class="dtype-btn ${state.detailChartType === 'line' ? 'active' : ''}">Linie</button>
           <button data-dtype="candle" class="dtype-btn ${state.detailChartType === 'candle' ? 'active' : ''}">Kerzen</button>
+          <button data-dtype="ha" class="dtype-btn ${state.detailChartType === 'ha' ? 'active' : ''}" title="Heikin-Ashi Trend-Kerzen">HA</button>
         </div>
       </div>
     </div>
@@ -2024,6 +2225,7 @@ function renderMarketDetail() {
         <button id="btnToggleFib" type="button" class="pill fib-pill ${state.showFib ? 'active' : ''}" style="padding:3px 6px;">Fib</button>
         <button id="btnToggleVwap" type="button" class="pill vwap-pill ${state.showVwap ? 'active' : ''}" style="padding:3px 6px;">VWAP</button>
         <button id="btnToggleMacd" type="button" class="pill macd-pill ${state.showMacd ? 'active' : ''}" style="padding:3px 6px;">MACD</button>
+        <button id="btnToggleRsi" type="button" class="pill rsi-pill ${state.showRsi ? 'active' : ''}" style="padding:3px 6px;">RSI</button>
         <button id="btnToggleDrawLevel" type="button" class="pill draw-pill ${state.drawMode ? 'active' : ''}" style="padding:3px 6px;" title="Klick in Chart setzt eigene Preislinie">✏️ Linie</button>
         ${customLevels.length ? `<button id="btnClearDetailLevels" type="button" class="btn" style="padding:2px 6px;font-size:11px;" title="Eigene Linien löschen">🗑 (${customLevels.length})</button>` : ''}
       </div>
@@ -2047,6 +2249,12 @@ function renderMarketDetail() {
     <div id="detailMacdWrap" class="macd-box">
       <div id="detailMacdLabel" class="muted tabular" style="font-size:10.5px;padding:2px 6px;">MACD (12, 26, 9)</div>
       <canvas id="detailMacdCanvas"></canvas>
+    </div>` : ''}
+
+    ${state.showRsi ? `
+    <div id="detailRsiWrap" class="rsi-box">
+      <div id="detailRsiLabel" class="muted tabular" style="font-size:10.5px;padding:2px 6px;">RSI (14)</div>
+      <canvas id="detailRsiCanvas"></canvas>
     </div>` : ''}
 
     <div class="risk-strip tabular">
@@ -2132,6 +2340,10 @@ function renderMarketDetail() {
     state.showMacd = !state.showMacd;
     renderMarketDetail();
   };
+  document.getElementById('btnToggleRsi').onclick = () => {
+    state.showRsi = !state.showRsi;
+    renderMarketDetail();
+  };
   document.getElementById('btnToggleDrawLevel').onclick = () => {
     state.drawMode = !state.drawMode;
     if (state.drawMode) showSwipeToast('Zeichenmodus aktiv: Auf Chart klicken für Preislinie');
@@ -2150,7 +2362,7 @@ function renderMarketDetail() {
   });
   pane.querySelectorAll('.dtf-btn').forEach(b => b.onclick = () => {
     state.detailTf = b.dataset.dtf;
-    if (state.detailTf === '15m') state.detailChartType = 'candle';
+    if (state.detailTf === '15m' && state.detailChartType === 'line') state.detailChartType = 'candle';
     renderMarketDetail();
     fetchMarketChartIfLive(m.code, state.detailTf);
   });
@@ -2174,13 +2386,17 @@ function renderMarketDetail() {
     const canvas = document.getElementById('detailChartCanvas');
     const tip = document.getElementById('detailChartTooltip');
     const chartOpts = { vwapSeries, levelKey, onLevelAdded: renderMarketDetail };
-    if (state.detailChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, m.indexName, state.detailTf, smaSeries, sma180Series, bbData, ema50Series, pivotsData, fibData, chartOpts);
+    if (state.detailChartType === 'candle' || state.detailChartType === 'ha') {
+      const plotCandles = state.detailChartType === 'ha' ? calcHeikinAshi(candles) : candles;
+      drawCandleChart(canvas, plotCandles, tip, m.indexName, state.detailTf, smaSeries, sma180Series, bbData, ema50Series, pivotsData, fibData, chartOpts);
     } else {
       drawDetailChart(canvas, closeVals, periodPct >= 0, tip, m.indexName, smaSeries, sma180Series, bbData, ema50Series, pivotsData, fibData, chartOpts);
     }
     if (state.showMacd && rating.macdObj) {
       drawMacdChart(document.getElementById('detailMacdCanvas'), rating.macdObj, document.getElementById('detailMacdLabel'));
+    }
+    if (state.showRsi) {
+      drawRsiChart(document.getElementById('detailRsiCanvas'), calcRsiSeries(closeVals, 14), document.getElementById('detailRsiLabel'));
     }
   });
 }
@@ -2580,6 +2796,14 @@ function renderScreener() {
 
   document.querySelectorAll('.stier-btn').forEach(b => b.classList.toggle('active', b.dataset.stier === state.screenerTier));
   document.getElementById('screenerCount').textContent = `${list.length} / ${ALL_STOCKS.length} Index-Aktien`;
+  const medEl = document.getElementById('screenerMedianStats');
+  if (medEl) {
+    const src = list.length ? list : ALL_STOCKS;
+    const mPe = calcMedian(src.map(x => x.pe));
+    const mPb = calcMedian(src.map(x => x.pb));
+    const mDiv = calcMedian(src.map(x => x.d));
+    medEl.innerHTML = `Median: KGV <strong>${fmtNum(mPe, 1)}</strong> · KBV <strong>${fmtNum(mPb, 2)}×</strong> · Div <strong>${fmtNum(mDiv, 1)}%</strong>`;
+  }
   document.getElementById('screenerTableBody').innerHTML = list.map(st => {
     const m = MARKET_BY_CODE[st.marketCode];
     const watched = state.watchlist.includes(st.id);
@@ -2862,8 +3086,10 @@ function renderPortfolioAndWatchlist() {
   pnlEl.className = `tabular ${pctClass(pnlTotal)}`;
 
   const divEl = document.getElementById('portDivEur');
+  const weightedYield = totalEur > 0 ? (totalDivEur / totalEur) * 100 : 0;
+  lastDepotTotalEur = totalEur;
+  lastDepotYieldPct = weightedYield;
   if (divEl) {
-    const weightedYield = totalEur > 0 ? (totalDivEur / totalEur) * 100 : 0;
     divEl.textContent = `€${fmtNum(totalDivEur, 0)}/J (${fmtNum(weightedYield, 1)}%)`;
   }
 
@@ -3093,6 +3319,8 @@ function renderPortfolioAndWatchlist() {
     persist();
     renderPortfolioAndWatchlist();
   });
+
+  renderDripCalculator();
 }
 
 // =========================================================================
@@ -3123,6 +3351,8 @@ function renderModalChart() {
   if (vwapBtn) vwapBtn.classList.toggle('active', state.showVwap);
   const macdBtn = document.getElementById('btnModalMacd');
   if (macdBtn) macdBtn.classList.toggle('active', state.showMacd);
+  const rsiBtn = document.getElementById('btnModalRsi');
+  if (rsiBtn) rsiBtn.classList.toggle('active', state.showRsi);
   const drawBtn = document.getElementById('btnModalDrawLevel');
   if (drawBtn) drawBtn.classList.toggle('active', state.drawMode);
 
@@ -3179,20 +3409,26 @@ function renderModalChart() {
 
   const macdWrap = document.getElementById('modalMacdWrap');
   if (macdWrap) macdWrap.classList.toggle('hidden', !state.showMacd);
+  const rsiWrap = document.getElementById('modalRsiWrap');
+  if (rsiWrap) rsiWrap.classList.toggle('hidden', !state.showRsi);
 
   const canvas = document.getElementById('modalChartCanvas');
   const tip = document.getElementById('modalChartTooltip');
 
   requestAnimationFrame(() => {
     const chartOpts = { vwapSeries, levelKey, onLevelAdded: renderModalChart };
-    if (state.modalChartType === 'candle') {
-      drawCandleChart(canvas, candles, tip, st.t, state.modalTf, sma, sma180Series, bbData, ema50Series, pivotsData, fibData, chartOpts);
+    if (state.modalChartType === 'candle' || state.modalChartType === 'ha') {
+      const plotCandles = state.modalChartType === 'ha' ? calcHeikinAshi(candles) : candles;
+      drawCandleChart(canvas, plotCandles, tip, st.t, state.modalTf, sma, sma180Series, bbData, ema50Series, pivotsData, fibData, chartOpts);
     } else {
       const chg = closes.length >= 2 ? closes[closes.length - 1] - closes[0] : st.c;
       drawDetailChart(canvas, closes, chg >= 0, tip, st.t, sma, sma180Series, bbData, ema50Series, pivotsData, fibData, chartOpts);
     }
     if (state.showMacd && rating.macdObj) {
       drawMacdChart(document.getElementById('modalMacdCanvas'), rating.macdObj, document.getElementById('modalMacdLabel'));
+    }
+    if (state.showRsi) {
+      drawRsiChart(document.getElementById('modalRsiCanvas'), calcRsiSeries(closes, 14), document.getElementById('modalRsiLabel'));
     }
   });
 }
@@ -3259,6 +3495,27 @@ function openStockModal(stockId) {
     gBadge.innerHTML = `
       <span>Graham-Faktor (KGV×KBV): <strong>${fmtNum(g.product, 1)}</strong></span>
       <strong class="${g.cls}">${g.label} (${fmtPct(g.upsidePct)})</strong>`;
+  }
+
+  const peerEl = document.getElementById('modalPeerGroup');
+  if (peerEl) {
+    const peers = getStockPeers(st, 4);
+    peerEl.innerHTML = peers.map(p => {
+      const pm = MARKET_BY_CODE[p.marketCode];
+      const pqs = calcQualityScore(p);
+      return `
+        <button type="button" data-peer-open="${p.id}" class="peer-chip">
+          <div style="min-width:0;">
+            <div><strong>${pm ? pm.flag : ''} ${p.t}</strong> <span class="score-badge ${pqs.cls}" style="font-size:10px;">${pqs.score}</span></div>
+            <div class="muted" style="font-size:10.5px;">KGV ${fmtNum(p.pe, 1)} · KBV ${fmtNum(p.pb, 2)}×</div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;">
+            <div><strong>${fmtPrice(p.p, p.currency)}</strong></div>
+            <div class="${pctClass(p.c)}" style="font-size:10.5px;">${fmtPct(p.c)}</div>
+          </div>
+        </button>`;
+    }).join('') || `<span class="muted" style="font-size:11.5px;">Keine weiteren EU-Peers im Sektor ${st.s}.</span>`;
+    peerEl.querySelectorAll('[data-peer-open]').forEach(b => b.onclick = () => openStockModal(b.dataset.peerOpen));
   }
 
   const qtyInput = document.getElementById('modalQty');
@@ -3623,9 +3880,25 @@ document.querySelectorAll('.spreset-btn').forEach(b => b.onclick = () => {
 });
 document.getElementById('compareStockSearch').oninput = renderCompareStockHits;
 
+document.querySelectorAll('.radar-btn').forEach(b => b.onclick = () => {
+  const r = b.dataset.radar;
+  state.screenerSearch = '';
+  state.screenerCountry = 'all';
+  state.screenerSector = 'all';
+  if (r === 'cee_value') { state.screenerTier = 'cee_baltic'; state.screenerSort = 'pb_asc'; }
+  else if (r === 'div_arist') { state.screenerTier = 'high_div'; state.screenerSort = 'div_desc'; }
+  else if (r === 'momentum') { state.screenerTier = 'all'; state.screenerSort = 'chg_desc'; }
+  else if (r === 'graham_top') { state.screenerTier = 'graham'; state.screenerSort = 'score_desc'; }
+  document.getElementById('stockSearch').value = '';
+  document.getElementById('screenerCountry').value = state.screenerCountry;
+  document.getElementById('screenerSector').value = state.screenerSector;
+  document.getElementById('screenerSort').value = state.screenerSort;
+  renderScreener();
+});
+
 document.querySelectorAll('.mtf-btn').forEach(b => b.onclick = () => {
   state.modalTf = b.dataset.mtf;
-  if (state.modalTf === '15m') state.modalChartType = 'candle';
+  if (state.modalTf === '15m' && state.modalChartType === 'line') state.modalChartType = 'candle';
   renderModalChart();
   if (state.modalStockId) fetchStockChartIfLive(state.modalStockId, state.modalTf);
 });
@@ -3661,6 +3934,10 @@ document.getElementById('btnModalMacd').onclick = () => {
   state.showMacd = !state.showMacd;
   renderModalChart();
 };
+document.getElementById('btnModalRsi').onclick = () => {
+  state.showRsi = !state.showRsi;
+  renderModalChart();
+};
 document.getElementById('btnModalDrawLevel').onclick = () => {
   state.drawMode = !state.drawMode;
   if (state.drawMode) showSwipeToast('Zeichenmodus aktiv: Auf Chart klicken für Preislinie');
@@ -3682,6 +3959,15 @@ document.getElementById('btnExportModalPng').onclick = () => {
     `${fmtPrice(st.p, st.currency)} (${fmtPct(st.c)}) · ${m ? m.indexName : ''} · KGV ${fmtNum(st.pe, 1)} · KBV ${fmtNum(st.pb, 2)}×`
   );
 };
+document.getElementById('btnComparePeers').onclick = () => {
+  const st = STOCK_BY_ID[state.modalStockId];
+  if (!st) return;
+  const peers = getStockPeers(st, 4);
+  state.compareStockIds = [st.id, ...peers.map(p => p.id)].slice(0, 6);
+  state.compareMode = 'stocks';
+  closeStockModal();
+  switchTab('compare');
+};
 document.getElementById('btnApplyCrvQty').onclick = () => {
   const qtyInput = document.getElementById('modalQty');
   if (!qtyInput) return;
@@ -3699,6 +3985,18 @@ document.getElementById('btnDismissAlerts').onclick = () => {
 document.getElementById('fxAmount').oninput = renderFxConverter;
 document.getElementById('fxFrom').onchange = renderFxConverter;
 document.getElementById('fxTo').onchange = renderFxConverter;
+['dripStart', 'dripMonthly', 'dripYears', 'dripRate'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.oninput = renderDripCalculator;
+});
+document.getElementById('btnDripSyncDepot').onclick = () => {
+  const el = document.getElementById('dripStart');
+  if (el) {
+    el.value = Math.max(0, Math.round(lastDepotTotalEur));
+    renderDripCalculator();
+    showSwipeToast(`Depotwert (€${fmtNum(lastDepotTotalEur, 0)}) geladen`);
+  }
+};
 document.getElementById('btnExportCsv').onclick = exportPortfolioCsv;
 document.getElementById('btnExportJson').onclick = exportStateJson;
 document.getElementById('btnImportJson').onclick = () => document.getElementById('inputImportJson').click();
@@ -3788,6 +4086,7 @@ document.getElementById('btnResetPortfolio').onclick = () => {
 window.addEventListener('resize', () => {
   if (state.activeTab === 'markets') renderMarketDetail();
   if (state.activeTab === 'compare') drawCompareChart();
+  if (state.activeTab === 'portfolio') renderDripCalculator();
   if (state.modalStockId) renderModalChart();
 });
 
